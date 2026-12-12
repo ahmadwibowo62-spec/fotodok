@@ -1175,12 +1175,20 @@ export default function App() {
                     : ''}
                 </span>
               </div>
-              <div className="text-[11px] text-blue-100/80">
-                {saveStatus === 'saving'
-                  ? 'Menyimpan ke perangkat...'
-                  : saveStatus === 'saved'
-                  ? 'Tersimpan otomatis di perangkat'
-                  : 'Perubahan belum tersimpan'}
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-blue-100/80">
+                <span className="font-medium text-white/95">
+                  © 2026 Ahmad Heru Wahyu Wibowo | All Rights Reserved.
+                </span>
+                <span aria-hidden="true" className="hidden text-white/35 sm:inline">
+                  ·
+                </span>
+                <span className="hidden sm:inline">
+                  {saveStatus === 'saving'
+                    ? 'Menyimpan ke perangkat...'
+                    : saveStatus === 'saved'
+                    ? 'Tersimpan otomatis di perangkat'
+                    : 'Perubahan belum tersimpan'}
+                </span>
               </div>
             </div>
           </div>
@@ -1222,6 +1230,9 @@ export default function App() {
                 onChangePhotoFitMode={(mode) => handleUpdatePageConfig(safePageIndex, { photoFitMode: mode })}
                 onApplyLayoutToAllPages={handleApplyLayoutToAllPages}
               />
+            </div>
+            <div className="border-t border-slate-200 bg-slate-50 px-4 py-2 text-[11px] font-medium text-[#163A63]">
+              © 2026 Ahmad Heru Wahyu Wibowo | All Rights Reserved.
             </div>
           </aside>
 
@@ -1521,6 +1532,10 @@ export default function App() {
                   </button>
                 </div>
               </div>
+
+              <p className="pt-1 text-center text-[11px] font-medium text-slate-600">
+                © 2026 Ahmad Heru Wahyu Wibowo | All Rights Reserved.
+              </p>
             </div>
           )}
         </main>
