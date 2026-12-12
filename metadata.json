@@ -1,0 +1,6 @@
+{
+  "name": "FOTO DOKUMENTASI PRO",
+  "description": "Susun Foto, Buat Dokumen, Cetak dengan Mudah. Aplikasi penyusun foto dokumentasi kegiatan menjadi dokumen Microsoft Word (DOCX) dan PDF siap cetak.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

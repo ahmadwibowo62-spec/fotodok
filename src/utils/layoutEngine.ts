@@ -1,0 +1,357 @@
+import {
+  DocumentSettings,
+  getGridDimensions,
+  GridPreset,
+  MarginsMm,
+  Orientation,
+  PageData,
+  PAPER_DIMENSIONS_MM,
+  PhotoFitMode,
+} from '../types/document';
+
+export const MM_TO_PX = 96 / 25.4; // 3.779527559
+export const PT_TO_MM = 25.4 / 72; // 0.352777778
+export const MM_TO_TWIP = 1440 / 25.4; // 56.692913386
+export const MM_TO_EMU = 36000; // 1 mm = 36000 EMU
+
+export interface ComputedPageLayout {
+  pageWidthMm: number;
+  pageHeightMm: number;
+  orientation: Orientation;
+  gridPreset: GridPreset;
+  photoFitMode: PhotoFitMode;
+  margins: MarginsMm;
+  bindingGutterMm: number;
+  effectiveLeftMm: number;
+  contentWidthMm: number;
+  contentHeightMm: number;
+  resolvedTitle: string;
+  hasTitle: boolean;
+  titleLines: string[];
+  titleLineHeightMm: number;
+  titleHeightMm: number;
+  titleSpacingMm: number;
+  footerHeightMm: number;
+  cols: number;
+  rows: number;
+  slotsPerPage: number;
+  gridWidthMm: number;
+  gridHeightMm: number;
+  gapMm: number;
+  cellWidthMm: number;
+  cellHeightMm: number;
+}
+
+export interface MarginValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+export function resolvePageConfig(settings: DocumentSettings, page?: PageData) {
+  const gridPreset: GridPreset = page?.gridPreset || settings.gridPreset;
+  const orientation: Orientation = page?.orientation || settings.orientation;
+  const photoFitMode: PhotoFitMode = page?.photoFitMode || settings.photoFitMode;
+  return { gridPreset, orientation, photoFitMode };
+}
+
+export function getEffectivePaperDimensions(
+  settings: DocumentSettings,
+  page?: PageData
+): { widthMm: number; heightMm: number } {
+  const base = PAPER_DIMENSIONS_MM[settings.paperSize];
+  const orient = page?.orientation || settings.orientation;
+  if (orient === 'landscape') {
+    return { widthMm: base.height, heightMm: base.width };
+  }
+  return { widthMm: base.width, heightMm: base.height };
+}
+
+export function validateMargins(settings: DocumentSettings, page?: PageData): MarginValidationResult {
+  const { margins } = settings;
+  const binding = Math.max(0, settings.bindingGutterMm || 0);
+  const { widthMm, heightMm } = getEffectivePaperDimensions(settings, page);
+
+  if (
+    Number.isNaN(margins.top) ||
+    Number.isNaN(margins.bottom) ||
+    Number.isNaN(margins.left) ||
+    Number.isNaN(margins.right) ||
+    Number.isNaN(binding)
+  ) {
+    return { valid: false, error: 'Nilai margin harus berupa angka yang valid.' };
+  }
+
+  if (margins.top < 0 || margins.bottom < 0 || margins.left < 0 || margins.right < 0 || binding < 0) {
+    return { valid: false, error: 'Margin tidak boleh kurang dari 0 mm.' };
+  }
+
+  const totalLeft = margins.left + binding;
+  if (totalLeft + margins.right > widthMm - 60) {
+    return {
+      valid: false,
+      error: `Total margin kiri (${totalLeft.toFixed(0)} mm termasuk jilid) + kanan (${margins.right.toFixed(0)} mm) terlalu besar untuk lebar kertas ${widthMm} mm.`,
+    };
+  }
+
+  if (margins.top + margins.bottom > heightMm - 80) {
+    return {
+      valid: false,
+      error: `Margin atas + bawah (${(margins.top + margins.bottom).toFixed(1)} mm) terlalu besar untuk tinggi kertas ${heightMm} mm.`,
+    };
+  }
+
+  return { valid: true };
+}
+
+let measureCanvas: HTMLCanvasElement | null = null;
+
+function wrapTextLines(
+  text: string,
+  maxWidthMm: number,
+  fontFamily: string,
+  fontSizePt: number,
+  bold: boolean,
+  italic: boolean
+): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+
+  const maxWidthPx = maxWidthMm * MM_TO_PX;
+  const fontSizePx = fontSizePt * (96 / 72);
+
+  if (typeof document === 'undefined') {
+    const avgCharWidth = fontSizePx * 0.55;
+    const charsPerLine = Math.max(8, Math.floor(maxWidthPx / avgCharWidth));
+    const words = trimmed.split(/\s+/);
+    const lines: string[] = [];
+    let current = '';
+    for (const w of words) {
+      if (!current) {
+        current = w;
+      } else if ((current + ' ' + w).length <= charsPerLine) {
+        current += ' ' + w;
+      } else {
+        lines.push(current);
+        current = w;
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  if (!measureCanvas) {
+    measureCanvas = document.createElement('canvas');
+  }
+  const ctx = measureCanvas.getContext('2d');
+  if (!ctx) return [trimmed];
+
+  ctx.font = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${fontSizePx}px "${fontFamily}", Arial, sans-serif`;
+
+  const paragraphs = trimmed.split(/\r?\n/);
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    const words = para.trim().split(/\s+/);
+    if (words.length === 0 || (words.length === 1 && words[0] === '')) {
+      continue;
+    }
+    let currentLine = '';
+    for (const word of words) {
+      const testLine = currentLine ? `${currentLine} ${word}` : word;
+      if (ctx.measureText(testLine).width <= maxWidthPx - 2) {
+        currentLine = testLine;
+      } else {
+        if (currentLine) {
+          lines.push(currentLine);
+          currentLine = word;
+        } else {
+          let partial = '';
+          for (const ch of word) {
+            if (ctx.measureText(partial + ch).width <= maxWidthPx - 2) {
+              partial += ch;
+            } else {
+              if (partial) lines.push(partial);
+              partial = ch;
+            }
+          }
+          currentLine = partial;
+        }
+      }
+    }
+    if (currentLine) lines.push(currentLine);
+  }
+
+  return lines;
+}
+
+export function resolvePageTitle(settings: DocumentSettings, page: PageData, pageIndex: number): string {
+  if (page?.hideTitle) {
+    return '';
+  }
+  switch (settings.titleMode) {
+    case 'none':
+      return '';
+    case 'first':
+      return pageIndex === 0 ? settings.titleText.trim() : '';
+    case 'per-page':
+      return (page.customTitle || '').trim();
+    case 'all':
+    default:
+      return settings.titleText.trim();
+  }
+}
+
+export function computePageLayout(
+  settings: DocumentSettings,
+  page: PageData,
+  pageIndex: number
+): ComputedPageLayout {
+  const { gridPreset, orientation, photoFitMode } = resolvePageConfig(settings, page);
+  const { widthMm: pageWidthMm, heightMm: pageHeightMm } = getEffectivePaperDimensions(settings, page);
+  const margins = settings.margins;
+  const bindingGutterMm = Math.max(0, settings.bindingGutterMm || 0);
+  const effectiveLeftMm = margins.left + bindingGutterMm;
+
+  const { cols, rows, slotsPerPage } = getGridDimensions(gridPreset);
+
+  const contentWidthMm = Math.max(40, pageWidthMm - effectiveLeftMm - margins.right);
+  const contentHeightMm = Math.max(60, pageHeightMm - margins.top - margins.bottom);
+
+  const resolvedTitle = resolvePageTitle(settings, page, pageIndex);
+  const hasTitle = resolvedTitle.length > 0;
+
+  const titleLines = hasTitle
+    ? wrapTextLines(
+        resolvedTitle,
+        contentWidthMm,
+        settings.titleFont,
+        settings.titleFontSizePt,
+        settings.titleBold,
+        settings.titleItalic
+      )
+    : [];
+
+  const titleLineHeightMm = settings.titleFontSizePt * PT_TO_MM * 1.28;
+  const titleHeightMm = hasTitle ? titleLines.length * titleLineHeightMm : 0;
+  const titleSpacingMm = hasTitle ? Math.max(0, settings.titleSpacingMm) : 0;
+  const footerHeightMm = settings.showPageNumbers ? 7 : 0;
+
+  const gapMm = Math.max(0, Math.min(12, settings.gapMm));
+  const gridWidthMm = contentWidthMm;
+  const rawGridHeightMm = contentHeightMm - titleHeightMm - titleSpacingMm - footerHeightMm;
+  const gridHeightMm = Math.max(40, rawGridHeightMm);
+
+  const cellWidthMm = (gridWidthMm - gapMm * (cols - 1)) / cols;
+  const cellHeightMm = (gridHeightMm - gapMm * (rows - 1)) / rows;
+
+  return {
+    pageWidthMm,
+    pageHeightMm,
+    orientation,
+    gridPreset,
+    photoFitMode,
+    margins,
+    bindingGutterMm,
+    effectiveLeftMm,
+    contentWidthMm,
+    contentHeightMm,
+    resolvedTitle,
+    hasTitle,
+    titleLines,
+    titleLineHeightMm,
+    titleHeightMm,
+    titleSpacingMm,
+    footerHeightMm,
+    cols,
+    rows,
+    slotsPerPage,
+    gridWidthMm,
+    gridHeightMm,
+    gapMm,
+    cellWidthMm,
+    cellHeightMm,
+  };
+}
+
+export function sanitizeFileName(name: string): string {
+  const cleaned = name
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 120)
+    .trim();
+  return cleaned || 'Dokumentasi Kegiatan';
+}
+
+export function getDocumentBaseTitle(settings: DocumentSettings, pages: PageData[]): string {
+  if (settings.titleMode === 'per-page') {
+    const firstNonEmpty = pages.find((pg) => !pg.hideTitle && pg.customTitle.trim());
+    if (firstNonEmpty) return firstNonEmpty.customTitle.trim();
+  }
+  return settings.titleText.trim();
+}
+
+export function isFileNameSyncedWithTitle(fileName: string, title: string): boolean {
+  const trimmedFile = fileName.trim();
+  if (!trimmedFile) return true;
+  if (trimmedFile === 'Dokumentasi_Kegiatan_Pembelajaran') return true;
+  const normalizedFile = sanitizeFileName(trimmedFile).replace(/_/g, ' ').toLowerCase();
+  const normalizedTitle = sanitizeFileName(title).replace(/_/g, ' ').toLowerCase();
+  return normalizedFile === normalizedTitle;
+}
+
+export function computeCanvaFrameImgStyle(
+  photo: { width: number; height: number; rotation: 0 | 90 | 180 | 270; zoom: number; panX: number; panY: number },
+  cellAspectRatio: number,
+  effectiveFit: 'auto' | 'fit' | 'cover'
+): Record<string, string | number> {
+  if (effectiveFit === 'fit') {
+    return {
+      width: '100%',
+      height: '100%',
+      objectFit: 'contain',
+      transform: `translate(${photo.panX}%, ${photo.panY}%) scale(${photo.zoom}) rotate(${photo.rotation}deg)`,
+      transformOrigin: 'center center',
+    };
+  }
+
+  // Canva-style Full Frame ('cover' or 'auto'): 100% edge-to-edge fill, zero empty gaps
+  const isQuarterTurn = photo.rotation === 90 || photo.rotation === 270;
+  const rotW = isQuarterTurn ? photo.height : photo.width;
+  const rotH = isQuarterTurn ? photo.width : photo.height;
+  const imgAspect = rotW / Math.max(1, rotH);
+  const safeCellAspect = Math.max(0.1, cellAspectRatio);
+
+  let coverW: number;
+  let coverH: number;
+  if (imgAspect > safeCellAspect) {
+    coverH = 100 * photo.zoom;
+    coverW = 100 * (imgAspect / safeCellAspect) * photo.zoom;
+  } else {
+    coverW = 100 * photo.zoom;
+    coverH = 100 * (safeCellAspect / imgAspect) * photo.zoom;
+  }
+
+  const slackW = Math.max(0, coverW - 100);
+  const slackH = Math.max(0, coverH - 100);
+  const leftPct = 50 + (photo.panX / 50) * (slackW / 2);
+  const topPct = 50 + (photo.panY / 50) * (slackH / 2);
+
+  const imgWidthPct = isQuarterTurn ? coverH / safeCellAspect : coverW;
+  const imgHeightPct = isQuarterTurn ? coverW * safeCellAspect : coverH;
+
+  return {
+    position: 'absolute',
+    left: `${leftPct}%`,
+    top: `${topPct}%`,
+    width: `${imgWidthPct}%`,
+    height: `${imgHeightPct}%`,
+    maxWidth: 'none',
+    maxHeight: 'none',
+    objectFit: 'fill',
+    transform: `translate(-50%, -50%) rotate(${photo.rotation}deg)`,
+    transformOrigin: 'center center',
+  };
+}
