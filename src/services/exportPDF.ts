@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { PAPER_DIMENSIONS_MM, ProjectDocument, TitleFontFamily } from '../types/document';
 import { renderEditedPhotoForExport } from '../utils/imageProcessor';
-import { computePageLayout, resolvePageConfig } from '../utils/layoutEngine';
+import { computePageLayout, mixHexWithWhite, PT_TO_MM, resolvePageConfig } from '../utils/layoutEngine';
 
 function mapPdfFont(family: TitleFontFamily): 'helvetica' | 'times' {
   if (family === 'Times New Roman' || family === 'Georgia') {
@@ -50,8 +50,66 @@ export async function generatePDFBlob(
       pdf.addPage([basePaper.width, basePaper.height], pageOrient);
     }
 
-    // 1. Render crisp vector Title aligned within contentWidthMm (respecting effectiveLeftMm)
+    // 1. Render crisp vector Title (with refined modern/official frames & background)
     if (layout.hasTitle) {
+      const boxX = layout.effectiveLeftMm;
+      const boxY = layout.margins.top;
+      const boxW = layout.contentWidthMm;
+      const boxH = layout.titleHeightMm;
+
+      if (layout.hasTitleBox) {
+        const softHex = mixHexWithWhite(layout.titleBorderColor, 0.72);
+        const [sfR, sfG, sfB] = hexToRgb(softHex);
+        const [bdR, bdG, bdB] = hexToRgb(layout.titleBorderColor);
+
+        if (layout.titleBgColor) {
+          const [bgR, bgG, bgB] = hexToRgb(layout.titleBgColor);
+          pdf.setFillColor(bgR, bgG, bgB);
+          if (
+            layout.titleFrameStyle === 'modern' ||
+            layout.titleFrameStyle === 'none'
+          ) {
+            pdf.roundedRect(boxX, boxY, boxW, boxH, 2.0, 2.0, 'F');
+          } else if (layout.titleFrameStyle === 'accent-left') {
+            pdf.roundedRect(boxX, boxY, boxW, boxH, 1.5, 1.5, 'F');
+          } else {
+            pdf.rect(boxX, boxY, boxW, boxH, 'F');
+          }
+        }
+
+        if (layout.titleFrameStyle === 'modern') {
+          pdf.setDrawColor(sfR, sfG, sfB);
+          pdf.setLineWidth(0.3);
+          pdf.roundedRect(boxX, boxY, boxW, boxH, 2.0, 2.0, 'S');
+          pdf.setFillColor(bdR, bdG, bdB);
+          pdf.roundedRect(boxX, boxY, boxW, 1.4, 0.7, 0.7, 'F');
+        } else if (layout.titleFrameStyle === 'double') {
+          pdf.setDrawColor(bdR, bdG, bdB);
+          pdf.setLineWidth(0.55);
+          pdf.rect(boxX, boxY, boxW, boxH, 'S');
+          pdf.setLineWidth(0.24);
+          pdf.rect(boxX + 1.05, boxY + 1.05, Math.max(10, boxW - 2.1), Math.max(4, boxH - 2.1), 'S');
+        } else if (layout.titleFrameStyle === 'top-bottom') {
+          pdf.setFillColor(bdR, bdG, bdB);
+          pdf.rect(boxX, boxY, boxW, 0.9, 'F');
+          pdf.rect(boxX, boxY + boxH - 0.9, boxW, 0.9, 'F');
+        } else if (layout.titleFrameStyle === 'accent-left') {
+          pdf.setDrawColor(sfR, sfG, sfB);
+          pdf.setLineWidth(0.28);
+          pdf.roundedRect(boxX, boxY, boxW, boxH, 1.5, 1.5, 'S');
+          pdf.setFillColor(bdR, bdG, bdB);
+          pdf.rect(boxX, boxY, 1.8, boxH, 'F');
+        } else if (layout.titleFrameStyle === 'underline') {
+          if (layout.titleBgColor) {
+            pdf.setDrawColor(sfR, sfG, sfB);
+            pdf.setLineWidth(0.25);
+            pdf.rect(boxX, boxY, boxW, boxH, 'S');
+          }
+          pdf.setFillColor(bdR, bdG, bdB);
+          pdf.rect(boxX, boxY + boxH - 1.0, boxW, 1.0, 'F');
+        }
+      }
+
       const fontName = mapPdfFont(settings.titleFont);
       const fontStyle =
         settings.titleBold && settings.titleItalic
@@ -67,15 +125,28 @@ export async function generatePDFBlob(
       const [r, g, b] = hexToRgb(settings.titleColor);
       pdf.setTextColor(r, g, b);
 
-      let anchorX = layout.effectiveLeftMm;
+      let anchorX = layout.effectiveLeftMm + layout.titlePaddingXmm;
       if (settings.titleAlign === 'center') {
         anchorX = layout.effectiveLeftMm + layout.contentWidthMm / 2;
       } else if (settings.titleAlign === 'right') {
-        anchorX = layout.pageWidthMm - layout.margins.right;
+        anchorX = layout.pageWidthMm - layout.margins.right - layout.titlePaddingXmm;
       }
 
-      const lines = pdf.splitTextToSize(layout.resolvedTitle, layout.contentWidthMm) as string[];
-      const startY = layout.margins.top + layout.titleLineHeightMm * 0.78;
+      const maxTextWidthMm = Math.max(30, layout.contentWidthMm - layout.titlePaddingXmm * 2);
+      const lines = pdf.splitTextToSize(layout.resolvedTitle, maxTextWidthMm) as string[];
+      const capHeightMm = settings.titleFontSizePt * PT_TO_MM * 0.72;
+      const textBlockHeightMm =
+        Math.max(0, lines.length - 1) * layout.titleLineHeightMm + capHeightMm;
+      const opticalOffsetMm =
+        layout.titleFrameStyle === 'modern'
+          ? 0.55
+          : layout.titleFrameStyle === 'underline'
+          ? -0.35
+          : 0;
+      const startY = layout.hasTitleBox
+        ? boxY + (boxH - textBlockHeightMm) / 2 + capHeightMm + opticalOffsetMm
+        : boxY + capHeightMm;
+
       lines.forEach((line, lIdx) => {
         pdf.text(line, anchorX, startY + lIdx * layout.titleLineHeightMm, {
           align: settings.titleAlign,

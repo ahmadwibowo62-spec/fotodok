@@ -7,12 +7,27 @@ import {
   PageData,
   PAPER_DIMENSIONS_MM,
   PhotoFitMode,
+  TitleFrameStyle,
 } from '../types/document';
 
 export const MM_TO_PX = 96 / 25.4; // 3.779527559
 export const PT_TO_MM = 25.4 / 72; // 0.352777778
 export const MM_TO_TWIP = 1440 / 25.4; // 56.692913386
 export const MM_TO_EMU = 36000; // 1 mm = 36000 EMU
+
+export function mixHexWithWhite(hex: string, whiteRatio = 0.72): string {
+  const clean = (hex || '').replace('#', '').trim();
+  if (clean.length !== 6) return '#CBD5E1';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return '#CBD5E1';
+  const ratio = Math.min(1, Math.max(0, whiteRatio));
+  const mr = Math.round(r * (1 - ratio) + 255 * ratio);
+  const mg = Math.round(g * (1 - ratio) + 255 * ratio);
+  const mb = Math.round(b * (1 - ratio) + 255 * ratio);
+  return `#${mr.toString(16).padStart(2, '0')}${mg.toString(16).padStart(2, '0')}${mb.toString(16).padStart(2, '0')}`.toUpperCase();
+}
 
 export interface ComputedPageLayout {
   pageWidthMm: number;
@@ -27,6 +42,12 @@ export interface ComputedPageLayout {
   contentHeightMm: number;
   resolvedTitle: string;
   hasTitle: boolean;
+  titleFrameStyle: TitleFrameStyle;
+  titleBgColor: string;
+  titleBorderColor: string;
+  hasTitleBox: boolean;
+  titlePaddingXmm: number;
+  titlePaddingYmm: number;
   titleLines: string[];
   titleLineHeightMm: number;
   titleHeightMm: number;
@@ -219,11 +240,24 @@ export function computePageLayout(
 
   const resolvedTitle = resolvePageTitle(settings, page, pageIndex);
   const hasTitle = resolvedTitle.length > 0;
+  const titleFrameStyle: TitleFrameStyle = settings.titleFrameStyle || 'none';
+  const titleBgColor = (settings.titleBgColor || '').trim();
+  const titleBorderColor = (settings.titleBorderColor || '#2563EB').trim();
+  const hasTitleBox = hasTitle && (titleFrameStyle !== 'none' || Boolean(titleBgColor));
+  const isUnboxedUnderline = titleFrameStyle === 'underline' && !titleBgColor;
+  const titlePaddingXmm = hasTitleBox ? (isUnboxedUnderline ? 1 : 6.5) : 0;
+  const titlePaddingYmm = hasTitleBox
+    ? isUnboxedUnderline
+      ? 2.2
+      : titleFrameStyle === 'double'
+      ? 4.8
+      : 4.2
+    : 0;
 
   const titleLines = hasTitle
     ? wrapTextLines(
         resolvedTitle,
-        contentWidthMm,
+        Math.max(30, contentWidthMm - titlePaddingXmm * 2),
         settings.titleFont,
         settings.titleFontSizePt,
         settings.titleBold,
@@ -231,8 +265,8 @@ export function computePageLayout(
       )
     : [];
 
-  const titleLineHeightMm = settings.titleFontSizePt * PT_TO_MM * 1.28;
-  const titleHeightMm = hasTitle ? titleLines.length * titleLineHeightMm : 0;
+  const titleLineHeightMm = settings.titleFontSizePt * PT_TO_MM * 1.32;
+  const titleHeightMm = hasTitle ? titleLines.length * titleLineHeightMm + titlePaddingYmm * 2 : 0;
   const titleSpacingMm = hasTitle ? Math.max(0, settings.titleSpacingMm) : 0;
   const footerHeightMm = settings.showPageNumbers ? 7 : 0;
 
@@ -257,6 +291,12 @@ export function computePageLayout(
     contentHeightMm,
     resolvedTitle,
     hasTitle,
+    titleFrameStyle,
+    titleBgColor,
+    titleBorderColor,
+    hasTitleBox,
+    titlePaddingXmm,
+    titlePaddingYmm,
     titleLines,
     titleLineHeightMm,
     titleHeightMm,

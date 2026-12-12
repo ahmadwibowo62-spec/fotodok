@@ -11,7 +11,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { DocumentSettings, PageData, PhotoItem } from '../types/document';
-import { computeCanvaFrameImgStyle, computePageLayout, MM_TO_PX } from '../utils/layoutEngine';
+import { computeCanvaFrameImgStyle, computePageLayout, mixHexWithWhite, MM_TO_PX } from '../utils/layoutEngine';
 
 interface DocumentPreviewProps {
   settings: DocumentSettings;
@@ -133,24 +133,122 @@ const SinglePageSheet: React.FC<SinglePageSheetProps> = ({
         )}
 
         {/* Document Title */}
-        {layout.hasTitle && (
-          <div
-            style={{
-              fontFamily: `"${settings.titleFont}", Arial, sans-serif`,
-              fontSize: `${settings.titleFontSizePt}pt`,
-              fontWeight: settings.titleBold ? 700 : 400,
-              fontStyle: settings.titleItalic ? 'italic' : 'normal',
-              color: settings.titleColor,
-              textAlign: settings.titleAlign,
-              lineHeight: 1.28,
-              marginBottom: `${layout.titleSpacingMm}mm`,
-              wordBreak: 'break-word',
-              flexShrink: 0,
-            }}
-          >
-            {layout.resolvedTitle}
-          </div>
-        )}
+        {layout.hasTitle && (() => {
+          const softBorder = mixHexWithWhite(layout.titleBorderColor, 0.72);
+          const isModern = layout.titleFrameStyle === 'modern';
+          const isDouble = layout.titleFrameStyle === 'double';
+          const isTopBottom = layout.titleFrameStyle === 'top-bottom';
+          const isAccentLeft = layout.titleFrameStyle === 'accent-left';
+          const isUnderline = layout.titleFrameStyle === 'underline';
+
+          const commonTextStyle: React.CSSProperties = {
+            fontFamily: `"${settings.titleFont}", Arial, sans-serif`,
+            fontSize: `${settings.titleFontSizePt}pt`,
+            fontWeight: settings.titleBold ? 700 : 400,
+            fontStyle: settings.titleItalic ? 'italic' : 'normal',
+            color: settings.titleColor,
+            textAlign: settings.titleAlign,
+            lineHeight: 1.32,
+            letterSpacing: settings.titleBold ? '0.015em' : undefined,
+            whiteSpace: 'pre-line',
+            wordBreak: 'break-word',
+          };
+
+          if (isDouble) {
+            return (
+              <div
+                style={{
+                  marginBottom: `${layout.titleSpacingMm}mm`,
+                  flexShrink: 0,
+                  boxSizing: 'border-box',
+                  minHeight: `${layout.titleHeightMm}mm`,
+                  backgroundColor: layout.titleBgColor || 'transparent',
+                  border: `0.55mm solid ${layout.titleBorderColor}`,
+                  borderRadius: '0.8mm',
+                  padding: '0.95mm',
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
+                <div
+                  style={{
+                    ...commonTextStyle,
+                    flex: 1,
+                    border: `0.24mm solid ${layout.titleBorderColor}`,
+                    borderRadius: '0.3mm',
+                    padding: `${Math.max(2, layout.titlePaddingYmm - 1.2)}mm ${Math.max(3, layout.titlePaddingXmm - 1.2)}mm`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {layout.resolvedTitle}
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div
+              style={{
+                ...commonTextStyle,
+                marginBottom: `${layout.titleSpacingMm}mm`,
+                flexShrink: 0,
+                boxSizing: 'border-box',
+                minHeight: layout.hasTitleBox ? `${layout.titleHeightMm}mm` : undefined,
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                backgroundColor: layout.titleBgColor || 'transparent',
+                padding: layout.hasTitleBox
+                  ? `${layout.titlePaddingYmm}mm ${layout.titlePaddingXmm}mm`
+                  : '0',
+                borderRadius: isModern
+                  ? '2mm'
+                  : isAccentLeft
+                  ? '1.5mm'
+                  : isUnderline
+                  ? layout.titleBgColor
+                    ? '1.6mm 1.6mm 0 0'
+                    : undefined
+                  : isTopBottom
+                  ? undefined
+                  : layout.titleBgColor
+                  ? '2mm'
+                  : undefined,
+                border: isModern
+                  ? `0.3mm solid ${softBorder}`
+                  : isAccentLeft
+                  ? `0.28mm solid ${softBorder}`
+                  : undefined,
+                borderTop: isModern
+                  ? `1.4mm solid ${layout.titleBorderColor}`
+                  : isTopBottom
+                  ? `0.9mm solid ${layout.titleBorderColor}`
+                  : isUnderline && layout.titleBgColor
+                  ? `0.25mm solid ${softBorder}`
+                  : undefined,
+                borderRight: isUnderline && layout.titleBgColor ? `0.25mm solid ${softBorder}` : undefined,
+                borderLeft: isAccentLeft
+                  ? `1.8mm solid ${layout.titleBorderColor}`
+                  : isUnderline && layout.titleBgColor
+                  ? `0.25mm solid ${softBorder}`
+                  : undefined,
+                borderBottom: isUnderline
+                  ? `1.0mm solid ${layout.titleBorderColor}`
+                  : isTopBottom
+                  ? `0.9mm solid ${layout.titleBorderColor}`
+                  : undefined,
+                boxShadow:
+                  !isPrint && isModern
+                    ? '0 2px 8px rgba(15, 23, 42, 0.06)'
+                    : undefined,
+              }}
+            >
+              {layout.resolvedTitle}
+            </div>
+          );
+        })()}
 
         {/* Dynamic CSS Grid (4x4 or 2x4) */}
         <div

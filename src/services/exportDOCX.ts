@@ -10,6 +10,7 @@ import {
   PageNumber,
   PageOrientation,
   Paragraph,
+  ShadingType,
   Table,
   TableCell,
   TableLayoutType,
@@ -20,7 +21,7 @@ import {
 } from 'docx';
 import { PAPER_DIMENSIONS_MM, ProjectDocument } from '../types/document';
 import { renderEditedPhotoForExport } from '../utils/imageProcessor';
-import { computePageLayout, MM_TO_EMU, MM_TO_TWIP } from '../utils/layoutEngine';
+import { computePageLayout, mixHexWithWhite, MM_TO_EMU, MM_TO_TWIP } from '../utils/layoutEngine';
 
 const MM_TO_DOCX_PX = 96 / 25.4;
 
@@ -64,8 +65,8 @@ export async function generateDOCXBlob(
     const layout = computePageLayout(settings, page, pageIdx);
     const isPageLandscape = layout.orientation === 'landscape';
 
-    // Reserve 3.5mm vertical safety cushion in Word so table + trailing paragraph never spill onto an accidental blank page
-    const safeGridHeightMm = Math.max(40, layout.gridHeightMm - 3.5);
+    // Reserve vertical safety cushion in Word so table + borders + trailing paragraph never spill onto an accidental blank page
+    const safeGridHeightMm = Math.max(40, layout.gridHeightMm - (layout.hasTitleBox ? 5 : 3.5));
     const totalColsGapMm = layout.gapMm * Math.max(0, layout.cols - 1);
     const totalRowsGapMm = layout.gapMm * Math.max(0, layout.rows - 1);
 
@@ -95,7 +96,7 @@ export async function generateDOCXBlob(
 
     const children: (Paragraph | Table)[] = [];
 
-    // Editable Document Title (preserving multi-line line breaks cleanly)
+    // Editable Document Title (with optional modern frame & background box, preserving multi-line breaks)
     if (layout.hasTitle) {
       const titleLines = layout.resolvedTitle.split(/\r?\n/);
       const titleRuns: TextRun[] = [];
@@ -113,17 +114,146 @@ export async function generateDOCXBlob(
         );
       });
 
-      children.push(
-        new Paragraph({
+      if (layout.hasTitleBox) {
+        const bgHex = layout.titleBgColor ? layout.titleBgColor.replace('#', '').toUpperCase() : '';
+        const titleBorderHex = layout.titleBorderColor.replace('#', '').toUpperCase() || '2563EB';
+        const softTintHex = mixHexWithWhite(layout.titleBorderColor, 0.72).replace('#', '').toUpperCase();
+        const noneBorder: {
+          style: typeof BorderStyle.NONE | typeof BorderStyle.SINGLE | typeof BorderStyle.DOUBLE;
+          size: number;
+          color: string;
+        } = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+        const padXTwip = Math.round(layout.titlePaddingXmm * MM_TO_TWIP);
+        const padYTwip = Math.round(layout.titlePaddingYmm * MM_TO_TWIP);
+
+        let cellBorders: {
+          top: typeof noneBorder;
+          bottom: typeof noneBorder;
+          left: typeof noneBorder;
+          right: typeof noneBorder;
+        } = {
+          top: noneBorder,
+          bottom: noneBorder,
+          left: noneBorder,
+          right: noneBorder,
+        };
+
+        if (layout.titleFrameStyle === 'modern') {
+          const subtleSide = { style: BorderStyle.SINGLE, size: 4, color: softTintHex };
+          cellBorders = {
+            top: { style: BorderStyle.SINGLE, size: 28, color: titleBorderHex },
+            bottom: subtleSide,
+            left: subtleSide,
+            right: subtleSide,
+          };
+        } else if (layout.titleFrameStyle === 'double') {
+          const doubleSide = { style: BorderStyle.DOUBLE, size: 6, color: titleBorderHex };
+          cellBorders = { top: doubleSide, bottom: doubleSide, left: doubleSide, right: doubleSide };
+        } else if (layout.titleFrameStyle === 'top-bottom') {
+          const ruleSide = { style: BorderStyle.SINGLE, size: 18, color: titleBorderHex };
+          cellBorders = {
+            top: ruleSide,
+            bottom: ruleSide,
+            left: noneBorder,
+            right: noneBorder,
+          };
+        } else if (layout.titleFrameStyle === 'accent-left') {
+          const subtleSide = { style: BorderStyle.SINGLE, size: 4, color: softTintHex };
+          cellBorders = {
+            top: subtleSide,
+            right: subtleSide,
+            bottom: subtleSide,
+            left: { style: BorderStyle.SINGLE, size: 32, color: titleBorderHex },
+          };
+        } else if (layout.titleFrameStyle === 'underline') {
+          const subtleSide = bgHex
+            ? { style: BorderStyle.SINGLE, size: 4, color: softTintHex }
+            : noneBorder;
+          cellBorders = {
+            top: subtleSide,
+            left: subtleSide,
+            right: subtleSide,
+            bottom: { style: BorderStyle.SINGLE, size: 20, color: titleBorderHex },
+          };
+        }
+
+        const titleParagraph = new Paragraph({
           alignment: mapAlignment(settings.titleAlign),
           spacing: {
             before: 0,
-            after: Math.round(layout.titleSpacingMm * MM_TO_TWIP),
+            after: 0,
             line: Math.round(240 * 1.2),
           },
           children: titleRuns,
-        })
-      );
+        });
+
+        children.push(
+          new Table({
+            width: { size: totalTableWidthTwip, type: WidthType.DXA },
+            layout: TableLayoutType.FIXED,
+            columnWidths: [totalTableWidthTwip],
+            alignment: AlignmentType.CENTER,
+            indent: { size: 0, type: WidthType.DXA },
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            borders: {
+              top: noneBorder,
+              bottom: noneBorder,
+              left: noneBorder,
+              right: noneBorder,
+              insideHorizontal: noneBorder,
+              insideVertical: noneBorder,
+            },
+            rows: [
+              new TableRow({
+                cantSplit: true,
+                children: [
+                  new TableCell({
+                    width: { size: totalTableWidthTwip, type: WidthType.DXA },
+                    verticalAlign: VerticalAlign.CENTER,
+                    shading: bgHex
+                      ? { fill: bgHex, type: ShadingType.CLEAR, color: 'auto' }
+                      : undefined,
+                    margins: {
+                      top: padYTwip,
+                      bottom: padYTwip,
+                      left: padXTwip,
+                      right: padXTwip,
+                    },
+                    borders: cellBorders,
+                    children: [titleParagraph],
+                  }),
+                ],
+              }),
+            ],
+          })
+        );
+
+        if (layout.titleSpacingMm > 0) {
+          children.push(
+            new Paragraph({
+              spacing: {
+                before: 0,
+                after: 0,
+                line: Math.max(20, Math.round(layout.titleSpacingMm * MM_TO_TWIP)),
+                lineRule: LineRuleType.EXACT,
+              },
+              children: [new TextRun({ text: '', size: 2 })],
+            })
+          );
+        }
+      } else {
+        children.push(
+          new Paragraph({
+            alignment: mapAlignment(settings.titleAlign),
+            spacing: {
+              before: 0,
+              after: Math.round(layout.titleSpacingMm * MM_TO_TWIP),
+              line: Math.round(240 * 1.2),
+            },
+            children: titleRuns,
+          })
+        );
+      }
     }
 
     // Build fixed-layout Grid Table (4x4 for 16 photos, or 2x4 for 8 photos)

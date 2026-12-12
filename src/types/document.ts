@@ -9,6 +9,7 @@ export type PhotoFitMode = 'auto' | 'fit' | 'cover';
 export type BorderPreset = 'none' | 'thin' | 'medium';
 export type LayoutMode = 'auto' | 'manual';
 export type GridPreset = 'grid16' | 'grid8';
+export type TitleFrameStyle = 'none' | 'modern' | 'double' | 'top-bottom' | 'accent-left' | 'underline';
 
 export interface MarginsMm {
   top: number;
@@ -60,6 +61,9 @@ export interface DocumentSettings {
   titleAlign: TextAlign;
   titleSpacingMm: number;
   titleMode: TitleMode;
+  titleFrameStyle: TitleFrameStyle;
+  titleBgColor: string;
+  titleBorderColor: string;
 
   showPageNumbers: boolean;
   showEmptySlotsOnExport: boolean;
@@ -163,10 +167,13 @@ export const DEFAULT_SETTINGS: DocumentSettings = {
   titleFontSizePt: 16,
   titleBold: true,
   titleItalic: false,
-  titleColor: '#000000',
+  titleColor: '#163A63',
   titleAlign: 'center',
   titleSpacingMm: 6,
   titleMode: 'all',
+  titleFrameStyle: 'modern',
+  titleBgColor: '#EFF6FF',
+  titleBorderColor: '#2563EB',
 
   showPageNumbers: true,
   showEmptySlotsOnExport: false,

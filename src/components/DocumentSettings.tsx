@@ -28,6 +28,7 @@ import {
   PhotoFitMode,
   TextAlign,
   TitleFontFamily,
+  TitleFrameStyle,
   TitleMode,
 } from '../types/document';
 import { resolvePageConfig, sanitizeFileName, validateMargins } from '../utils/layoutEngine';
@@ -47,7 +48,34 @@ interface DocumentSettingsProps {
 type SectionKey = 'title' | 'sheet' | 'paper' | 'frame' | 'filename';
 
 const FONT_OPTIONS: TitleFontFamily[] = ['Arial', 'Times New Roman', 'Calibri', 'Georgia', 'Verdana'];
-const COLOR_SWATCHES = ['#000000', '#163A63', '#1E293B', '#2563EB', '#16A34A', '#B91C1C'];
+const COLOR_SWATCHES = ['#000000', '#163A63', '#14532D', '#FFFFFF', '#2563EB', '#16A34A', '#B91C1C'];
+const TITLE_BG_SWATCHES = ['#FFFFFF', '#EFF6FF', '#F0FDF4', '#FEFCE8', '#F1F5F9', '#163A63', '#14532D', '#2563EB'];
+const TITLE_BORDER_SWATCHES = ['#2563EB', '#163A63', '#16A34A', '#64748B', '#D97706', '#0F172A'];
+const DARK_BG_COLORS = new Set(['#163A63', '#14532D', '#2563EB', '#16A34A', '#0F172A', '#1E293B']);
+const DARK_TEXT_COLORS = new Set(['#000000', '#163A63', '#14532D', '#1E293B']);
+
+const TITLE_THEME_PRESETS: {
+  label: string;
+  frame: TitleFrameStyle;
+  bg: string;
+  border: string;
+  text: string;
+}[] = [
+  { label: 'Biru Instansi', frame: 'modern', bg: '#EFF6FF', border: '#2563EB', text: '#163A63' },
+  { label: 'Resmi Klasik', frame: 'double', bg: '#FFFFFF', border: '#163A63', text: '#163A63' },
+  { label: 'Hijau Sekolah', frame: 'modern', bg: '#F0FDF4', border: '#16A34A', text: '#14532D' },
+  { label: 'Elegan Gelap', frame: 'top-bottom', bg: '#163A63', border: '#D97706', text: '#FFFFFF' },
+  { label: 'Minimalis', frame: 'underline', bg: '', border: '#2563EB', text: '#163A63' },
+];
+
+const TITLE_FRAME_OPTIONS: { id: TitleFrameStyle; label: string }[] = [
+  { id: 'none', label: 'Polos' },
+  { id: 'modern', label: 'Banner Modern' },
+  { id: 'double', label: 'Bingkai Resmi' },
+  { id: 'top-bottom', label: 'Atas & Bawah' },
+  { id: 'accent-left', label: 'Aksen Samping' },
+  { id: 'underline', label: 'Garis Bawah' },
+];
 
 export const DocumentSettings: React.FC<DocumentSettingsProps> = ({
   settings,
@@ -311,13 +339,13 @@ export const DocumentSettings: React.FC<DocumentSettingsProps> = ({
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-slate-600">Warna Teks</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
                     {COLOR_SWATCHES.map((hex) => (
                       <button
                         key={hex}
                         type="button"
                         onClick={() => onChange({ titleColor: hex })}
-                        aria-label={`Warna ${hex}`}
+                        aria-label={`Warna teks ${hex}`}
                         className={`h-7 w-7 rounded-full border transition ${
                           settings.titleColor.toLowerCase() === hex.toLowerCase()
                             ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1'
@@ -331,9 +359,220 @@ export const DocumentSettings: React.FC<DocumentSettingsProps> = ({
                       value={settings.titleColor}
                       onChange={(e) => onChange({ titleColor: e.target.value })}
                       className="h-7 w-8 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
-                      title="Pilih warna kustom"
+                      title="Pilih warna teks kustom"
                     />
                   </div>
+                </div>
+
+                {/* Bingkai Modern & Background Judul */}
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-semibold text-slate-600">
+                      Tema Cepat (1 Klik)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {TITLE_THEME_PRESETS.map((preset) => {
+                        const isActive =
+                          (settings.titleFrameStyle || 'none') === preset.frame &&
+                          (settings.titleBgColor || '').toUpperCase() === preset.bg.toUpperCase() &&
+                          (settings.titleBorderColor || '').toUpperCase() === preset.border.toUpperCase();
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              onChange({
+                                titleFrameStyle: preset.frame,
+                                titleBgColor: preset.bg,
+                                titleBorderColor: preset.border,
+                                titleColor: preset.text,
+                              })
+                            }
+                            className={`flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                              isActive
+                                ? 'border-[#2563EB] bg-white text-[#163A63] ring-1 ring-[#2563EB]'
+                                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0 rounded-full border border-slate-300"
+                              style={{
+                                backgroundColor: preset.bg || '#FFFFFF',
+                                boxShadow: `inset 0 0 0 2px ${preset.border}`,
+                              }}
+                            />
+                            <span>{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-semibold text-slate-600">
+                      Model Bingkai Judul
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {TITLE_FRAME_OPTIONS.map((opt) => {
+                        const frameStyle = settings.titleFrameStyle || 'none';
+                        const borderCol = settings.titleBorderColor || '#2563EB';
+                        const active = frameStyle === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onChange({ titleFrameStyle: opt.id })}
+                            className={`flex min-h-[40px] items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                              active
+                                ? 'border-[#2563EB] bg-white text-[#163A63] ring-1 ring-[#2563EB]'
+                                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="relative flex h-5 w-7 shrink-0 items-center justify-center rounded-[3px]"
+                              style={{
+                                backgroundColor: settings.titleBgColor || '#F8FAFC',
+                                border:
+                                  opt.id === 'modern'
+                                    ? '1px solid #CBD5E1'
+                                    : opt.id === 'double'
+                                    ? `2px solid ${borderCol}`
+                                    : opt.id === 'accent-left'
+                                    ? '1px solid #CBD5E1'
+                                    : opt.id === 'none'
+                                    ? '1px dashed #CBD5E1'
+                                    : 'none',
+                                borderTop:
+                                  opt.id === 'modern'
+                                    ? `3px solid ${borderCol}`
+                                    : opt.id === 'top-bottom'
+                                    ? `2px solid ${borderCol}`
+                                    : undefined,
+                                borderLeft:
+                                  opt.id === 'accent-left'
+                                    ? `3.5px solid ${borderCol}`
+                                    : undefined,
+                                borderBottom:
+                                  opt.id === 'underline' || opt.id === 'top-bottom'
+                                    ? `2px solid ${borderCol}`
+                                    : undefined,
+                              }}
+                            >
+                              {opt.id === 'double' && (
+                                <span
+                                  className="h-3 w-5 rounded-[1px]"
+                                  style={{ border: `1px solid ${borderCol}` }}
+                                />
+                              )}
+                            </span>
+                            <span className="truncate">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-slate-600">Warna Background Judul</span>
+                      {settings.titleBgColor && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextText =
+                              (settings.titleColor || '').toUpperCase() === '#FFFFFF' ? '#163A63' : settings.titleColor;
+                            onChange({ titleBgColor: '', titleColor: nextText });
+                          }}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                        >
+                          Hapus warna
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextText =
+                            (settings.titleColor || '').toUpperCase() === '#FFFFFF' ? '#163A63' : settings.titleColor;
+                          onChange({ titleBgColor: '', titleColor: nextText });
+                        }}
+                        title="Tanpa Background"
+                        aria-label="Tanpa Background"
+                        className={`relative flex h-7 w-7 items-center justify-center rounded-full border bg-white text-[10px] font-bold text-slate-400 transition ${
+                          !settings.titleBgColor
+                            ? 'scale-110 border-[#2563EB] text-[#2563EB] ring-2 ring-[#2563EB] ring-offset-1'
+                            : 'border-slate-300'
+                        }`}
+                      >
+                        ✕
+                      </button>
+                      {TITLE_BG_SWATCHES.map((hex) => {
+                        const active = (settings.titleBgColor || '').toUpperCase() === hex.toUpperCase();
+                        return (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => {
+                              const isDarkBg = DARK_BG_COLORS.has(hex.toUpperCase());
+                              const isDarkText = DARK_TEXT_COLORS.has((settings.titleColor || '').toUpperCase());
+                              const nextTextColor = isDarkBg
+                                ? isDarkText
+                                  ? '#FFFFFF'
+                                  : settings.titleColor
+                                : (settings.titleColor || '').toUpperCase() === '#FFFFFF'
+                                ? '#163A63'
+                                : settings.titleColor;
+                              onChange({ titleBgColor: hex, titleColor: nextTextColor });
+                            }}
+                            aria-label={`Background ${hex}`}
+                            className={`h-7 w-7 rounded-full border transition ${
+                              active ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1' : 'border-slate-300'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        );
+                      })}
+                      <input
+                        type="color"
+                        value={settings.titleBgColor || '#EFF6FF'}
+                        onChange={(e) => onChange({ titleBgColor: e.target.value.toUpperCase() })}
+                        className="h-7 w-8 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                        title="Pilih warna background kustom"
+                      />
+                    </div>
+                  </div>
+
+                  {(settings.titleFrameStyle || 'none') !== 'none' && (
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] font-semibold text-slate-600">Warna Bingkai</span>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {TITLE_BORDER_SWATCHES.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => onChange({ titleBorderColor: hex })}
+                            aria-label={`Warna bingkai ${hex}`}
+                            className={`h-6 w-6 rounded-full border transition ${
+                              (settings.titleBorderColor || '#2563EB').toUpperCase() === hex.toUpperCase()
+                                ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1'
+                                : 'border-slate-300'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={settings.titleBorderColor || '#2563EB'}
+                          onChange={(e) => onChange({ titleBorderColor: e.target.value.toUpperCase() })}
+                          className="h-6 w-7 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                          title="Pilih warna bingkai kustom"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>

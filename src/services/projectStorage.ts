@@ -59,7 +59,23 @@ export async function loadProjectFromDB(projectId = ACTIVE_KEY): Promise<Project
       const req = store.get(projectId);
       req.onsuccess = () => {
         db.close();
-        resolve((req.result as ProjectDocument) || null);
+        const raw = req.result as ProjectDocument | undefined;
+        if (!raw) {
+          resolve(null);
+          return;
+        }
+        const defaults = createDefaultProject();
+        resolve({
+          ...raw,
+          settings: {
+            ...defaults.settings,
+            ...raw.settings,
+            margins: {
+              ...defaults.settings.margins,
+              ...(raw.settings?.margins || {}),
+            },
+          },
+        });
       };
       req.onerror = () => {
         db.close();
@@ -224,6 +240,23 @@ export function parseAndValidateProjectFile(rawJson: string): ProjectDocument {
       rawSettings.titleMode === 'none'
         ? rawSettings.titleMode
         : 'all',
+    titleFrameStyle:
+      rawSettings.titleFrameStyle === 'none' ||
+      rawSettings.titleFrameStyle === 'modern' ||
+      rawSettings.titleFrameStyle === 'double' ||
+      rawSettings.titleFrameStyle === 'top-bottom' ||
+      rawSettings.titleFrameStyle === 'accent-left' ||
+      rawSettings.titleFrameStyle === 'underline'
+        ? rawSettings.titleFrameStyle
+        : defaults.settings.titleFrameStyle,
+    titleBgColor:
+      typeof rawSettings.titleBgColor === 'string'
+        ? rawSettings.titleBgColor
+        : defaults.settings.titleBgColor,
+    titleBorderColor:
+      typeof rawSettings.titleBorderColor === 'string'
+        ? rawSettings.titleBorderColor
+        : defaults.settings.titleBorderColor,
     showPageNumbers: typeof rawSettings.showPageNumbers === 'boolean' ? rawSettings.showPageNumbers : true,
     showEmptySlotsOnExport: Boolean(rawSettings.showEmptySlotsOnExport),
     gridPreset: rawSettings.gridPreset === 'grid8' ? 'grid8' : 'grid16',
