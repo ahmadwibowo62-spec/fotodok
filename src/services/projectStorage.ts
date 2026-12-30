@@ -1,4 +1,13 @@
-import { createDefaultProject, ProjectDocument, SavedProjectSummary } from '../types/document';
+import {
+  clampGridDimension,
+  clampPhotoDimensionMm,
+  createDefaultProject,
+  getGridDimensions,
+  PHOTO_SIZE_PRESETS,
+  PhotoSizePreset,
+  ProjectDocument,
+  SavedProjectSummary,
+} from '../types/document';
 
 const DB_NAME = 'foto_dokumentasi_pro_db';
 const DB_VERSION = 1;
@@ -259,16 +268,33 @@ export function parseAndValidateProjectFile(rawJson: string): ProjectDocument {
         : defaults.settings.titleBorderColor,
     showPageNumbers: typeof rawSettings.showPageNumbers === 'boolean' ? rawSettings.showPageNumbers : true,
     showEmptySlotsOnExport: Boolean(rawSettings.showEmptySlotsOnExport),
-    gridPreset: rawSettings.gridPreset === 'grid8' ? 'grid8' : 'grid16',
+    gridPreset:
+      rawSettings.gridPreset === 'grid8' ||
+      rawSettings.gridPreset === 'grid3' ||
+      rawSettings.gridPreset === 'custom'
+        ? rawSettings.gridPreset
+        : 'grid16',
+    customCols: clampGridDimension(rawSettings.customCols as number, 4),
+    customRows: clampGridDimension(rawSettings.customRows as number, 4),
+    photoSizePreset:
+      typeof rawSettings.photoSizePreset === 'string' && rawSettings.photoSizePreset in PHOTO_SIZE_PRESETS
+        ? (rawSettings.photoSizePreset as PhotoSizePreset)
+        : 'auto',
+    photoSizeOrientation:
+      rawSettings.photoSizeOrientation === 'landscape' ? 'landscape' : 'portrait',
+    customPhotoWidthMm: clampPhotoDimensionMm(rawSettings.customPhotoWidthMm as number, 89),
+    customPhotoHeightMm: clampPhotoDimensionMm(rawSettings.customPhotoHeightMm as number, 127),
     layoutMode: rawSettings.layoutMode === 'manual' ? 'manual' : 'auto',
     gapMm: Math.min(12, Math.max(0, Number(rawSettings.gapMm) ?? 3)),
     borderPreset:
-      rawSettings.borderPreset === 'none' || rawSettings.borderPreset === 'medium'
+      rawSettings.borderPreset === 'none' ||
+      rawSettings.borderPreset === 'medium' ||
+      rawSettings.borderPreset === 'full'
         ? rawSettings.borderPreset
         : 'thin',
     borderEnabled: typeof rawSettings.borderEnabled === 'boolean' ? rawSettings.borderEnabled : true,
     borderColor: typeof rawSettings.borderColor === 'string' ? rawSettings.borderColor : '#9CA3AF',
-    borderThicknessMm: Math.min(2, Math.max(0, Number(rawSettings.borderThicknessMm) ?? 0.3)),
+    borderThicknessMm: Math.min(3, Math.max(0, Number(rawSettings.borderThicknessMm) ?? 0.3)),
     photoFitMode:
       rawSettings.photoFitMode === 'fit' || rawSettings.photoFitMode === 'auto'
         ? rawSettings.photoFitMode
@@ -304,13 +330,40 @@ export function parseAndValidateProjectFile(rawJson: string): ProjectDocument {
     };
   }
 
-  // Validate pages (supporting per-page gridPreset, orientation, and photoFitMode)
+  // Validate pages (supporting per-page custom grid, photo print size, orientation, and photoFitMode)
   const cleanPages: ProjectDocument['pages'] = (proj.pages as unknown[]).map((pg, idx) => {
     const pObj = (pg && typeof pg === 'object' ? pg : {}) as Record<string, unknown>;
     const pageGridPreset =
-      pObj.gridPreset === 'grid8' || pObj.gridPreset === 'grid16'
+      pObj.gridPreset === 'grid8' ||
+      pObj.gridPreset === 'grid3' ||
+      pObj.gridPreset === 'grid16' ||
+      pObj.gridPreset === 'custom'
         ? pObj.gridPreset
         : mergedSettings.gridPreset;
+    const pageCustomCols =
+      typeof pObj.customCols === 'number'
+        ? clampGridDimension(pObj.customCols, mergedSettings.customCols)
+        : undefined;
+    const pageCustomRows =
+      typeof pObj.customRows === 'number'
+        ? clampGridDimension(pObj.customRows, mergedSettings.customRows)
+        : undefined;
+    const pagePhotoSizePreset =
+      typeof pObj.photoSizePreset === 'string' && pObj.photoSizePreset in PHOTO_SIZE_PRESETS
+        ? (pObj.photoSizePreset as PhotoSizePreset)
+        : undefined;
+    const pagePhotoSizeOrientation =
+      pObj.photoSizeOrientation === 'landscape' || pObj.photoSizeOrientation === 'portrait'
+        ? pObj.photoSizeOrientation
+        : undefined;
+    const pageCustomPhotoWidthMm =
+      typeof pObj.customPhotoWidthMm === 'number'
+        ? clampPhotoDimensionMm(pObj.customPhotoWidthMm, mergedSettings.customPhotoWidthMm)
+        : undefined;
+    const pageCustomPhotoHeightMm =
+      typeof pObj.customPhotoHeightMm === 'number'
+        ? clampPhotoDimensionMm(pObj.customPhotoHeightMm, mergedSettings.customPhotoHeightMm)
+        : undefined;
     const pageOrientation =
       pObj.orientation === 'landscape' || pObj.orientation === 'portrait'
         ? pObj.orientation
@@ -319,7 +372,11 @@ export function parseAndValidateProjectFile(rawJson: string): ProjectDocument {
       pObj.photoFitMode === 'cover' || pObj.photoFitMode === 'fit' || pObj.photoFitMode === 'auto'
         ? pObj.photoFitMode
         : undefined;
-    const slotsCount = pageGridPreset === 'grid8' ? 8 : 16;
+    const slotsCount = getGridDimensions(
+      pageGridPreset,
+      pageCustomCols ?? mergedSettings.customCols,
+      pageCustomRows ?? mergedSettings.customRows
+    ).slotsPerPage;
     const rawSlots = Array.isArray(pObj.slots) ? pObj.slots : [];
     const slots = Array.from({ length: slotsCount }, (_, sIdx) => {
       const pid = rawSlots[sIdx];
@@ -330,6 +387,12 @@ export function parseAndValidateProjectFile(rawJson: string): ProjectDocument {
       customTitle: typeof pObj.customTitle === 'string' ? pObj.customTitle : '',
       hideTitle: Boolean(pObj.hideTitle),
       gridPreset: pageGridPreset,
+      customCols: pageCustomCols,
+      customRows: pageCustomRows,
+      photoSizePreset: pagePhotoSizePreset,
+      photoSizeOrientation: pagePhotoSizeOrientation,
+      customPhotoWidthMm: pageCustomPhotoWidthMm,
+      customPhotoHeightMm: pageCustomPhotoHeightMm,
       orientation: pageOrientation,
       photoFitMode: pagePhotoFitMode,
       slots,

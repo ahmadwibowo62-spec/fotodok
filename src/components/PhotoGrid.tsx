@@ -19,6 +19,8 @@ interface PhotoGridProps {
   currentPageIndex: number;
   photos: Record<string, PhotoItem>;
   gridPreset: GridPreset;
+  customCols?: number;
+  customRows?: number;
   layoutMode: LayoutMode;
   onChangeLayoutMode: (mode: LayoutMode) => void;
   onSelectPage: (pageIndex: number) => void;
@@ -41,6 +43,8 @@ export const PhotoGrid: React.FC<PhotoGridProps> = ({
   currentPageIndex,
   photos,
   gridPreset,
+  customCols = 4,
+  customRows = 4,
   layoutMode,
   onChangeLayoutMode,
   onSelectPage,
@@ -61,7 +65,11 @@ export const PhotoGrid: React.FC<PhotoGridProps> = ({
   if (!page) return null;
 
   const activePreset = page.gridPreset || gridPreset;
-  const { cols, rows, slotsPerPage } = getGridDimensions(activePreset);
+  const { cols, rows, slotsPerPage } = getGridDimensions(
+    activePreset,
+    page.customCols ?? customCols,
+    page.customRows ?? customRows
+  );
   const visibleSlots = Array.from({ length: slotsPerPage }, (_, i) => page.slots[i] ?? null);
 
   const safeSelectedSlot = selectedSlot !== null && selectedSlot < slotsPerPage ? selectedSlot : null;
@@ -203,7 +211,10 @@ export const PhotoGrid: React.FC<PhotoGridProps> = ({
           <span className="text-[11px] text-slate-500">Seret atau ketuk kotak</span>
         </div>
 
-        <div className={`grid gap-1.5 ${cols === 2 ? 'grid-cols-2' : 'grid-cols-4'}`}>
+        <div
+          className="grid gap-1.5"
+          style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+        >
           {visibleSlots.map((photoId, idx) => {
             const photo = photoId ? photos[photoId] : null;
             const isSelected = safeSelectedSlot === idx;
@@ -232,7 +243,7 @@ export const PhotoGrid: React.FC<PhotoGridProps> = ({
                   }
                 }}
                 className={`relative flex cursor-pointer items-center justify-center overflow-hidden rounded-lg border transition select-none ${
-                  cols === 2 ? 'aspect-[16/10]' : 'aspect-square'
+                  cols <= 2 ? 'aspect-[16/10]' : 'aspect-square'
                 } ${
                   isSwapSource
                     ? 'border-[#16A34A] ring-2 ring-[#16A34A]'

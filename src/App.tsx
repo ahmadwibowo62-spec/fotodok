@@ -39,14 +39,17 @@ import {
   createEmptyPage,
   DocumentSettings as DocumentSettingsType,
   getGridDimensions,
-  GRID_PRESETS,
+  getGridShortLabel,
   GridPreset,
   LayoutMode,
   Orientation,
   PageData,
   PAPER_DIMENSIONS_MM,
+  PHOTO_SIZE_PRESETS,
   PhotoFitMode,
   PhotoItem,
+  PhotoSizeOrientation,
+  PhotoSizePreset,
   ProjectDocument,
 } from './types/document';
 import { processAndCompressPhoto } from './utils/imageProcessor';
@@ -58,6 +61,11 @@ import {
   sanitizeFileName,
   validateMargins,
 } from './utils/layoutEngine';
+import {
+  buildExportFileNameWithRange,
+  ExportPageMode,
+  resolveExportPageRange,
+} from './utils/pageRange';
 
 type DesktopRightTab = 'upload' | 'grid' | 'pages';
 type MobileTab = 'upload' | 'grid' | 'pages' | 'preview' | 'download';
@@ -73,7 +81,9 @@ function packPhotosIntoPages(
   photoIds: string[],
   existingPages: PageData[],
   fallbackPreset: GridPreset,
-  fallbackOrientation: Orientation
+  fallbackOrientation: Orientation,
+  fallbackCustomCols = 4,
+  fallbackCustomRows = 4
 ): PageData[] {
   const result: PageData[] = [];
   let cursor = 0;
@@ -83,13 +93,25 @@ function packPhotosIntoPages(
     const prev = existingPages[pageIndex];
     const lastExisting = existingPages[existingPages.length - 1];
     const pagePreset = prev?.gridPreset || lastExisting?.gridPreset || fallbackPreset;
+    const pageCustomCols = prev?.customCols ?? lastExisting?.customCols ?? fallbackCustomCols;
+    const pageCustomRows = prev?.customRows ?? lastExisting?.customRows ?? fallbackCustomRows;
     const pageOrientation =
       prev?.orientation ||
-      (prev?.gridPreset ? (prev.gridPreset === 'grid8' ? 'landscape' : 'portrait') : undefined) ||
+      (prev?.gridPreset
+        ? prev.gridPreset === 'grid8'
+          ? 'landscape'
+          : prev.gridPreset === 'grid16' || prev.gridPreset === 'grid3'
+          ? 'portrait'
+          : undefined
+        : undefined) ||
       lastExisting?.orientation ||
       fallbackOrientation;
     const pageFitMode = prev?.photoFitMode;
-    const pageSlotsCount = getGridDimensions(pagePreset).slotsPerPage;
+    const pagePhotoSizePreset = prev?.photoSizePreset ?? lastExisting?.photoSizePreset;
+    const pagePhotoSizeOrientation = prev?.photoSizeOrientation ?? lastExisting?.photoSizeOrientation;
+    const pageCustomPhotoW = prev?.customPhotoWidthMm ?? lastExisting?.customPhotoWidthMm;
+    const pageCustomPhotoH = prev?.customPhotoHeightMm ?? lastExisting?.customPhotoHeightMm;
+    const pageSlotsCount = getGridDimensions(pagePreset, pageCustomCols, pageCustomRows).slotsPerPage;
 
     const slice = photoIds.slice(cursor, cursor + pageSlotsCount);
     cursor += pageSlotsCount;
@@ -100,10 +122,28 @@ function packPhotosIntoPages(
     );
 
     result.push({
-      id: prev ? prev.id : createEmptyPage('', pageSlotsCount, { gridPreset: pagePreset, orientation: pageOrientation, photoFitMode: pageFitMode }).id,
+      id: prev
+        ? prev.id
+        : createEmptyPage('', pageSlotsCount, {
+            gridPreset: pagePreset,
+            customCols: pageCustomCols,
+            customRows: pageCustomRows,
+            photoSizePreset: pagePhotoSizePreset,
+            photoSizeOrientation: pagePhotoSizeOrientation,
+            customPhotoWidthMm: pageCustomPhotoW,
+            customPhotoHeightMm: pageCustomPhotoH,
+            orientation: pageOrientation,
+            photoFitMode: pageFitMode,
+          }).id,
       customTitle: prev ? prev.customTitle : '',
       hideTitle: prev?.hideTitle,
       gridPreset: pagePreset,
+      customCols: pageCustomCols,
+      customRows: pageCustomRows,
+      photoSizePreset: pagePhotoSizePreset,
+      photoSizeOrientation: pagePhotoSizeOrientation,
+      customPhotoWidthMm: pageCustomPhotoW,
+      customPhotoHeightMm: pageCustomPhotoH,
       orientation: pageOrientation,
       photoFitMode: pageFitMode,
       slots,
@@ -156,6 +196,8 @@ export default function App() {
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [exportingType, setExportingType] = useState<'docx' | 'pdf' | 'share' | null>(null);
   const [exportProgress, setExportProgress] = useState('');
+  const [pageRangeMode, setPageRangeMode] = useState<ExportPageMode>('all');
+  const [customPageRange, setCustomPageRange] = useState('');
   const [toast, setToast] = useState<ToastState | null>(null);
   const [hasLoadedInitial, setHasLoadedInitial] = useState(false);
 
@@ -276,6 +318,17 @@ export default function App() {
     [project.settings, currentPage, safePageIndex]
   );
 
+  const resolvedPageRange = useMemo(
+    () =>
+      resolveExportPageRange(
+        pageRangeMode,
+        customPageRange,
+        safePageIndex,
+        project.pages.length
+      ),
+    [pageRangeMode, customPageRange, safePageIndex, project.pages.length]
+  );
+
   const updateSettings = (patch: Partial<DocumentSettingsType>) => {
     setProject((prev) => {
       const prevBaseTitle = getDocumentBaseTitle(prev.settings, prev.pages);
@@ -310,6 +363,12 @@ export default function App() {
     pageIndex: number,
     patch: {
       gridPreset?: GridPreset;
+      customCols?: number;
+      customRows?: number;
+      photoSizePreset?: PhotoSizePreset;
+      photoSizeOrientation?: PhotoSizeOrientation;
+      customPhotoWidthMm?: number;
+      customPhotoHeightMm?: number;
       orientation?: Orientation;
       photoFitMode?: PhotoFitMode | undefined;
       hideTitle?: boolean;
@@ -320,17 +379,42 @@ export default function App() {
       if (!target) return prev;
 
       const currentPreset = target.gridPreset || prev.settings.gridPreset;
+      const currentCols = target.customCols ?? prev.settings.customCols ?? 4;
+      const currentRows = target.customRows ?? prev.settings.customRows ?? 4;
       const nextPreset = patch.gridPreset ?? currentPreset;
-      const presetChanged = nextPreset !== currentPreset;
+      const nextCols = patch.customCols ?? currentCols;
+      const nextRows = patch.customRows ?? currentRows;
+
+      const prevCap = getGridDimensions(currentPreset, currentCols, currentRows).slotsPerPage;
+      const nextCap = getGridDimensions(nextPreset, nextCols, nextRows).slotsPerPage;
+      const gridChanged =
+        nextPreset !== currentPreset ||
+        (nextPreset === 'custom' && (nextCols !== currentCols || nextRows !== currentRows)) ||
+        prevCap !== nextCap;
 
       const nextOrientation =
         patch.orientation !== undefined
           ? patch.orientation
-          : presetChanged
+          : nextPreset !== currentPreset
           ? nextPreset === 'grid8'
             ? 'landscape'
-            : 'portrait'
+            : nextPreset === 'grid16' || nextPreset === 'grid3'
+            ? 'portrait'
+            : target.orientation || prev.settings.orientation
           : target.orientation || prev.settings.orientation;
+
+      const nextPhotoSizePreset =
+        'photoSizePreset' in patch
+          ? patch.photoSizePreset
+          : patch.gridPreset === 'grid3'
+          ? 'auto'
+          : target.photoSizePreset;
+      const nextPhotoSizeOrientation =
+        'photoSizeOrientation' in patch ? patch.photoSizeOrientation : target.photoSizeOrientation;
+      const nextCustomPhotoWidthMm =
+        'customPhotoWidthMm' in patch ? patch.customPhotoWidthMm : target.customPhotoWidthMm;
+      const nextCustomPhotoHeightMm =
+        'customPhotoHeightMm' in patch ? patch.customPhotoHeightMm : target.customPhotoHeightMm;
 
       const nextFitMode =
         'photoFitMode' in patch ? patch.photoFitMode : target.photoFitMode;
@@ -342,6 +426,12 @@ export default function App() {
           ? {
               ...pg,
               gridPreset: nextPreset,
+              customCols: nextCols,
+              customRows: nextRows,
+              photoSizePreset: nextPhotoSizePreset,
+              photoSizeOrientation: nextPhotoSizeOrientation,
+              customPhotoWidthMm: nextCustomPhotoWidthMm,
+              customPhotoHeightMm: nextCustomPhotoHeightMm,
               orientation: nextOrientation,
               photoFitMode: nextFitMode,
               hideTitle: nextHideTitle,
@@ -351,20 +441,21 @@ export default function App() {
 
       let finalPages = updatedPages;
 
-      if (presetChanged) {
+      if (gridChanged) {
         if (prev.settings.layoutMode === 'auto') {
           const orderedIds = collectOrderedPhotoIds(updatedPages);
           finalPages = packPhotosIntoPages(
             orderedIds,
             updatedPages,
             prev.settings.gridPreset,
-            prev.settings.orientation
+            prev.settings.orientation,
+            prev.settings.customCols,
+            prev.settings.customRows
           );
         } else {
-          const nextSlotsCount = getGridDimensions(nextPreset).slotsPerPage;
           const oldSlots = [...updatedPages[pageIndex].slots];
-          const keptSlots = Array.from({ length: nextSlotsCount }, (_, i) => oldSlots[i] ?? null);
-          const overflowIds = oldSlots.slice(nextSlotsCount).filter((id): id is string => Boolean(id));
+          const keptSlots = Array.from({ length: nextCap }, (_, i) => oldSlots[i] ?? null);
+          const overflowIds = oldSlots.slice(nextCap).filter((id): id is string => Boolean(id));
 
           finalPages = updatedPages.map((pg, i) =>
             i === pageIndex ? { ...pg, slots: keptSlots } : { ...pg, slots: [...pg.slots] }
@@ -373,7 +464,12 @@ export default function App() {
           if (overflowIds.length > 0) {
             const queue = [...overflowIds];
             for (let p = pageIndex + 1; p < finalPages.length && queue.length > 0; p++) {
-              const pCap = getGridDimensions(finalPages[p].gridPreset || prev.settings.gridPreset).slotsPerPage;
+              const pCfg = finalPages[p];
+              const pCap = getGridDimensions(
+                pCfg.gridPreset || prev.settings.gridPreset,
+                pCfg.customCols ?? prev.settings.customCols,
+                pCfg.customRows ?? prev.settings.customRows
+              ).slotsPerPage;
               while (finalPages[p].slots.length < pCap) finalPages[p].slots.push(null);
               for (let s = 0; s < pCap && queue.length > 0; s++) {
                 if (!finalPages[p].slots[s]) {
@@ -382,12 +478,18 @@ export default function App() {
               }
             }
             while (queue.length > 0) {
-              const newPg = createEmptyPage('', nextSlotsCount, {
+              const newPg = createEmptyPage('', nextCap, {
                 gridPreset: nextPreset,
+                customCols: nextCols,
+                customRows: nextRows,
+                photoSizePreset: nextPhotoSizePreset,
+                photoSizeOrientation: nextPhotoSizeOrientation,
+                customPhotoWidthMm: nextCustomPhotoWidthMm,
+                customPhotoHeightMm: nextCustomPhotoHeightMm,
                 orientation: nextOrientation,
                 photoFitMode: nextFitMode,
               });
-              for (let s = 0; s < nextSlotsCount && queue.length > 0; s++) {
+              for (let s = 0; s < nextCap && queue.length > 0; s++) {
                 newPg.slots[s] = queue.shift()!;
               }
               finalPages.push(newPg);
@@ -401,7 +503,13 @@ export default function App() {
           ? {
               ...prev.settings,
               gridPreset: nextPreset,
+              customCols: nextCols,
+              customRows: nextRows,
               orientation: nextOrientation,
+              ...(nextPhotoSizePreset ? { photoSizePreset: nextPhotoSizePreset } : {}),
+              ...(nextPhotoSizeOrientation ? { photoSizeOrientation: nextPhotoSizeOrientation } : {}),
+              ...(nextCustomPhotoWidthMm !== undefined ? { customPhotoWidthMm: nextCustomPhotoWidthMm } : {}),
+              ...(nextCustomPhotoHeightMm !== undefined ? { customPhotoHeightMm: nextCustomPhotoHeightMm } : {}),
               ...(nextFitMode ? { photoFitMode: nextFitMode } : {}),
             }
           : prev.settings;
@@ -418,67 +526,94 @@ export default function App() {
     const activeCfg = resolvePageConfig(project.settings, currentPage);
     setProject((prev) => {
       const targetPreset = activeCfg.gridPreset;
+      const targetCols = activeCfg.customCols;
+      const targetRows = activeCfg.customRows;
       const targetOrient = activeCfg.orientation;
       const targetFit = activeCfg.photoFitMode;
-      const targetCap = getGridDimensions(targetPreset).slotsPerPage;
+      const targetSizePreset = activeCfg.photoSizePreset;
+      const targetSizeOrient = activeCfg.photoSizeOrientation;
+      const targetCustomW = activeCfg.customPhotoWidthMm;
+      const targetCustomH = activeCfg.customPhotoHeightMm;
+      const targetCap = activeCfg.slotsPerPage;
 
       const uniformed = prev.pages.map((pg) => ({
         ...pg,
         gridPreset: targetPreset,
+        customCols: targetCols,
+        customRows: targetRows,
+        photoSizePreset: targetSizePreset,
+        photoSizeOrientation: targetSizeOrient,
+        customPhotoWidthMm: targetCustomW,
+        customPhotoHeightMm: targetCustomH,
         orientation: targetOrient,
         photoFitMode: targetFit,
       }));
+
+      const nextSettings = {
+        ...prev.settings,
+        gridPreset: targetPreset,
+        customCols: targetCols,
+        customRows: targetRows,
+        photoSizePreset: targetSizePreset,
+        photoSizeOrientation: targetSizeOrient,
+        customPhotoWidthMm: targetCustomW,
+        customPhotoHeightMm: targetCustomH,
+        orientation: targetOrient,
+        photoFitMode: targetFit,
+      };
 
       if (prev.settings.layoutMode === 'auto') {
         const orderedIds = collectOrderedPhotoIds(uniformed);
         return {
           ...prev,
-          settings: {
-            ...prev.settings,
-            gridPreset: targetPreset,
-            orientation: targetOrient,
-            photoFitMode: targetFit,
-          },
-          pages: packPhotosIntoPages(orderedIds, uniformed, targetPreset, targetOrient),
+          settings: nextSettings,
+          pages: packPhotosIntoPages(
+            orderedIds,
+            uniformed,
+            targetPreset,
+            targetOrient,
+            targetCols,
+            targetRows
+          ),
         };
       }
 
       const allIds = collectOrderedPhotoIds(uniformed);
-      const nextPages = packPhotosIntoPages(allIds, uniformed, targetPreset, targetOrient);
-      // Preserve empty pages if any had fewer photos in manual mode when not overflowing
+      const nextPages = packPhotosIntoPages(
+        allIds,
+        uniformed,
+        targetPreset,
+        targetOrient,
+        targetCols,
+        targetRows
+      );
       if (nextPages.length >= uniformed.length && targetCap > 0) {
         return {
           ...prev,
-          settings: {
-            ...prev.settings,
-            gridPreset: targetPreset,
-            orientation: targetOrient,
-            photoFitMode: targetFit,
-          },
+          settings: nextSettings,
           pages: nextPages,
         };
       }
       return {
         ...prev,
-        settings: {
-          ...prev.settings,
-          gridPreset: targetPreset,
-          orientation: targetOrient,
-          photoFitMode: targetFit,
-        },
+        settings: nextSettings,
         pages: uniformed.map((pg) => ({
           ...pg,
           slots: Array.from({ length: targetCap }, (_, i) => pg.slots[i] ?? null),
         })),
       };
     });
-    notify('success', `Model & orientasi Halaman ${safePageIndex + 1} diterapkan ke semua halaman.`);
+    notify('success', `Jumlah, ukuran & orientasi Halaman ${safePageIndex + 1} diterapkan ke semua halaman.`);
   };
 
   const handleSelectPageForFill = (targetIdx: number) => {
     setProject((prev) => {
       const earlierHasEmpty = prev.pages.slice(0, targetIdx).some((pg) => {
-        const cap = getGridDimensions(pg.gridPreset || prev.settings.gridPreset).slotsPerPage;
+        const cap = getGridDimensions(
+          pg.gridPreset || prev.settings.gridPreset,
+          pg.customCols ?? prev.settings.customCols,
+          pg.customRows ?? prev.settings.customRows
+        ).slotsPerPage;
         return pg.slots.slice(0, cap).filter(Boolean).length < cap;
       });
       if (earlierHasEmpty && prev.settings.layoutMode === 'auto') {
@@ -500,12 +635,20 @@ export default function App() {
     setProject((prev) => {
       const refPage = prev.pages[safePageIndex] || prev.pages[prev.pages.length - 1];
       const nextPreset = refPage?.gridPreset || prev.settings.gridPreset;
+      const nextCols = refPage?.customCols ?? prev.settings.customCols;
+      const nextRows = refPage?.customRows ?? prev.settings.customRows;
       const nextOrient = refPage?.orientation || prev.settings.orientation;
-      const cap = getGridDimensions(nextPreset).slotsPerPage;
+      const cap = getGridDimensions(nextPreset, nextCols, nextRows).slotsPerPage;
       const nextPages = [
         ...prev.pages,
         createEmptyPage('', cap, {
           gridPreset: nextPreset,
+          customCols: nextCols,
+          customRows: nextRows,
+          photoSizePreset: refPage?.photoSizePreset,
+          photoSizeOrientation: refPage?.photoSizeOrientation,
+          customPhotoWidthMm: refPage?.customPhotoWidthMm,
+          customPhotoHeightMm: refPage?.customPhotoHeightMm,
           orientation: nextOrient,
           photoFitMode: refPage?.photoFitMode,
         }),
@@ -525,7 +668,11 @@ export default function App() {
   const handleJumpToFillOtherPageFromGrid = () => {
     const otherEmptyIdx = project.pages.findIndex((pg, idx) => {
       if (idx === safePageIndex) return false;
-      const cap = getGridDimensions(pg.gridPreset || project.settings.gridPreset).slotsPerPage;
+      const cap = getGridDimensions(
+        pg.gridPreset || project.settings.gridPreset,
+        pg.customCols ?? project.settings.customCols,
+        pg.customRows ?? project.settings.customRows
+      ).slotsPerPage;
       return pg.slots.slice(0, cap).filter(Boolean).length < cap;
     });
     if (otherEmptyIdx >= 0) {
@@ -550,12 +697,18 @@ export default function App() {
           allIds,
           prev.pages,
           prev.settings.gridPreset,
-          prev.settings.orientation
+          prev.settings.orientation,
+          prev.settings.customCols,
+          prev.settings.customRows
         );
         return { ...prev, photos: nextPhotos, pages: nextPages };
       } else {
         const nextPages = prev.pages.map((pg) => {
-          const cap = getGridDimensions(pg.gridPreset || prev.settings.gridPreset).slotsPerPage;
+          const cap = getGridDimensions(
+            pg.gridPreset || prev.settings.gridPreset,
+            pg.customCols ?? prev.settings.customCols,
+            pg.customRows ?? prev.settings.customRows
+          ).slotsPerPage;
           return {
             ...pg,
             slots: Array.from({ length: cap }, (_, i) => pg.slots[i] ?? null),
@@ -575,12 +728,20 @@ export default function App() {
 
         const lastPg = nextPages[nextPages.length - 1];
         const overflowPreset = lastPg?.gridPreset || prev.settings.gridPreset;
+        const overflowCols = lastPg?.customCols ?? prev.settings.customCols;
+        const overflowRows = lastPg?.customRows ?? prev.settings.customRows;
         const overflowOrient = lastPg?.orientation || prev.settings.orientation;
-        const overflowCap = getGridDimensions(overflowPreset).slotsPerPage;
+        const overflowCap = getGridDimensions(overflowPreset, overflowCols, overflowRows).slotsPerPage;
 
         while (queue.length > 0) {
           const newPg = createEmptyPage('', overflowCap, {
             gridPreset: overflowPreset,
+            customCols: overflowCols,
+            customRows: overflowRows,
+            photoSizePreset: lastPg?.photoSizePreset,
+            photoSizeOrientation: lastPg?.photoSizeOrientation,
+            customPhotoWidthMm: lastPg?.customPhotoWidthMm,
+            customPhotoHeightMm: lastPg?.customPhotoHeightMm,
             orientation: overflowOrient,
             photoFitMode: lastPg?.photoFitMode,
           });
@@ -631,7 +792,9 @@ export default function App() {
           remainingIds,
           prev.pages,
           prev.settings.gridPreset,
-          prev.settings.orientation
+          prev.settings.orientation,
+          prev.settings.customCols,
+          prev.settings.customRows
         );
         return { ...prev, photos: nextPhotos, pages: nextPages };
       } else {
@@ -656,14 +819,22 @@ export default function App() {
         setProject((prev) => {
           const first = prev.pages[0];
           const firstPreset = first?.gridPreset || prev.settings.gridPreset;
+          const firstCols = first?.customCols ?? prev.settings.customCols;
+          const firstRows = first?.customRows ?? prev.settings.customRows;
           const firstOrient = first?.orientation || prev.settings.orientation;
-          const firstCap = getGridDimensions(firstPreset).slotsPerPage;
+          const firstCap = getGridDimensions(firstPreset, firstCols, firstRows).slotsPerPage;
           return {
             ...prev,
             photos: {},
             pages: [
               createEmptyPage(first?.customTitle || '', firstCap, {
                 gridPreset: firstPreset,
+                customCols: firstCols,
+                customRows: firstRows,
+                photoSizePreset: first?.photoSizePreset,
+                photoSizeOrientation: first?.photoSizeOrientation,
+                customPhotoWidthMm: first?.customPhotoWidthMm,
+                customPhotoHeightMm: first?.customPhotoHeightMm,
                 orientation: firstOrient,
                 photoFitMode: first?.photoFitMode,
               }),
@@ -723,7 +894,9 @@ export default function App() {
             ordered,
             prev.pages,
             prev.settings.gridPreset,
-            prev.settings.orientation
+            prev.settings.orientation,
+            prev.settings.customCols,
+            prev.settings.customRows
           ),
         };
       }
@@ -743,7 +916,9 @@ export default function App() {
           ordered,
           prev.pages,
           prev.settings.gridPreset,
-          prev.settings.orientation
+          prev.settings.orientation,
+          prev.settings.customCols,
+          prev.settings.customRows
         ),
       };
     });
@@ -759,7 +934,11 @@ export default function App() {
   ) => {
     setProject((prev) => {
       const nextPages = prev.pages.map((pg) => {
-        const cap = getGridDimensions(pg.gridPreset || prev.settings.gridPreset).slotsPerPage;
+        const cap = getGridDimensions(
+          pg.gridPreset || prev.settings.gridPreset,
+          pg.customCols ?? prev.settings.customCols,
+          pg.customRows ?? prev.settings.customRows
+        ).slotsPerPage;
         return {
           ...pg,
           slots: Array.from({ length: cap }, (_, i) => pg.slots[i] ?? null),
@@ -780,7 +959,9 @@ export default function App() {
             packedIds,
             nextPages,
             prev.settings.gridPreset,
-            prev.settings.orientation
+            prev.settings.orientation,
+            prev.settings.customCols,
+            prev.settings.customRows
           ),
         };
       }
@@ -796,7 +977,11 @@ export default function App() {
     if (fromPageIdx === targetPageIdx) return;
     setProject((prev) => {
       const nextPages = prev.pages.map((pg) => {
-        const cap = getGridDimensions(pg.gridPreset || prev.settings.gridPreset).slotsPerPage;
+        const cap = getGridDimensions(
+          pg.gridPreset || prev.settings.gridPreset,
+          pg.customCols ?? prev.settings.customCols,
+          pg.customRows ?? prev.settings.customRows
+        ).slotsPerPage;
         return {
           ...pg,
           slots: Array.from({ length: cap }, (_, i) => pg.slots[i] ?? null),
@@ -835,16 +1020,26 @@ export default function App() {
     setProject((prev) => {
       const refPage = prev.pages[safePageIndex] || prev.pages[prev.pages.length - 1];
       const preset = options?.preset || refPage?.gridPreset || prev.settings.gridPreset;
+      const customCols = refPage?.customCols ?? prev.settings.customCols;
+      const customRows = refPage?.customRows ?? prev.settings.customRows;
       const orient: Orientation = options?.preset
         ? options.preset === 'grid8'
           ? 'landscape'
-          : 'portrait'
+          : options.preset === 'grid16' || options.preset === 'grid3'
+          ? 'portrait'
+          : refPage?.orientation || prev.settings.orientation
         : refPage?.orientation || prev.settings.orientation;
-      const cap = getGridDimensions(preset).slotsPerPage;
+      const cap = getGridDimensions(preset, customCols, customRows).slotsPerPage;
       const nextPages = [
         ...prev.pages,
         createEmptyPage('', cap, {
           gridPreset: preset,
+          customCols,
+          customRows,
+          photoSizePreset: options?.preset === 'grid3' ? 'auto' : refPage?.photoSizePreset,
+          photoSizeOrientation: refPage?.photoSizeOrientation,
+          customPhotoWidthMm: refPage?.customPhotoWidthMm,
+          customPhotoHeightMm: refPage?.customPhotoHeightMm,
           orientation: orient,
           photoFitMode: refPage?.photoFitMode,
           hideTitle: options?.hideTitle,
@@ -866,8 +1061,10 @@ export default function App() {
       const target = prev.pages[index];
       if (!target) return prev;
       const targetPreset = target.gridPreset || prev.settings.gridPreset;
+      const targetCols = target.customCols ?? prev.settings.customCols;
+      const targetRows = target.customRows ?? prev.settings.customRows;
       const targetOrient = target.orientation || prev.settings.orientation;
-      const targetCap = getGridDimensions(targetPreset).slotsPerPage;
+      const targetCap = getGridDimensions(targetPreset, targetCols, targetRows).slotsPerPage;
       const newPhotos = { ...prev.photos };
       const clonedSlots = Array.from({ length: targetCap }, (_, i) => {
         const pid = target.slots[i];
@@ -882,6 +1079,12 @@ export default function App() {
         customTitle: target.customTitle,
         hideTitle: target.hideTitle,
         gridPreset: targetPreset,
+        customCols: targetCols,
+        customRows: targetRows,
+        photoSizePreset: target.photoSizePreset,
+        photoSizeOrientation: target.photoSizeOrientation,
+        customPhotoWidthMm: target.customPhotoWidthMm,
+        customPhotoHeightMm: target.customPhotoHeightMm,
         orientation: targetOrient,
         photoFitMode: target.photoFitMode,
         slots: clonedSlots,
@@ -972,20 +1175,35 @@ export default function App() {
     return true;
   };
 
+  const validatePageRangeSelection = (): boolean => {
+    if (resolvedPageRange.error || resolvedPageRange.indices.length === 0) {
+      notify(
+        'error',
+        resolvedPageRange.error || 'Pilih minimal 1 halaman yang valid untuk diunduh.'
+      );
+      return false;
+    }
+    return true;
+  };
+
   const handleDownloadDOCX = async () => {
-    if (!validateBeforeExport()) return;
+    if (!validateBeforeExport() || !validatePageRangeSelection()) return;
     setExportingType('docx');
     setExportProgress('Menyiapkan dokumen Word...');
     try {
-      const blob = await generateDOCXBlob(project, (cur, total) => {
-        setExportProgress(`Menyusun halaman Word ${cur} dari ${total}...`);
-      });
+      const blob = await generateDOCXBlob(
+        project,
+        (cur, total) => {
+          setExportProgress(`Menyusun halaman Word ${cur} dari ${total}...`);
+        },
+        resolvedPageRange.indices
+      );
       const baseFileName = sanitizeFileName(
         project.settings.fileName.trim() || getDocumentBaseTitle(project.settings, project.pages)
       );
-      const name = `${baseFileName}.docx`;
+      const name = buildExportFileNameWithRange(baseFileName, resolvedPageRange, 'docx');
       triggerBlobDownload(blob, name);
-      notify('success', `File "${name}" berhasil dibuat dan diunduh.`);
+      notify('success', `File "${name}" (${resolvedPageRange.indices.length} hal.) berhasil diunduh.`);
     } catch (err) {
       notify(
         'error',
@@ -999,19 +1217,23 @@ export default function App() {
   };
 
   const handleDownloadPDF = async () => {
-    if (!validateBeforeExport()) return;
+    if (!validateBeforeExport() || !validatePageRangeSelection()) return;
     setExportingType('pdf');
     setExportProgress('Menyiapkan dokumen PDF...');
     try {
-      const blob = await generatePDFBlob(project, (cur, total) => {
-        setExportProgress(`Merender halaman PDF ${cur} dari ${total}...`);
-      });
+      const blob = await generatePDFBlob(
+        project,
+        (cur, total) => {
+          setExportProgress(`Merender halaman PDF ${cur} dari ${total}...`);
+        },
+        resolvedPageRange.indices
+      );
       const baseFileName = sanitizeFileName(
         project.settings.fileName.trim() || getDocumentBaseTitle(project.settings, project.pages)
       );
-      const name = `${baseFileName}.pdf`;
+      const name = buildExportFileNameWithRange(baseFileName, resolvedPageRange, 'pdf');
       triggerBlobDownload(blob, name);
-      notify('success', `File "${name}" berhasil dibuat dan diunduh.`);
+      notify('success', `File "${name}" (${resolvedPageRange.indices.length} hal.) berhasil diunduh.`);
     } catch (err) {
       notify(
         'error',
@@ -1025,7 +1247,7 @@ export default function App() {
   };
 
   const handleSharePDF = async () => {
-    if (!validateBeforeExport()) return;
+    if (!validateBeforeExport() || !validatePageRangeSelection()) return;
     if (typeof navigator === 'undefined' || !navigator.share) {
       notify('info', 'Browser ini tidak mendukung fitur Bagikan langsung. Gunakan Download PDF.');
       return;
@@ -1033,13 +1255,17 @@ export default function App() {
     setExportingType('share');
     setExportProgress('Menyiapkan PDF untuk dibagikan...');
     try {
-      const blob = await generatePDFBlob(project, (cur, total) => {
-        setExportProgress(`Merender PDF ${cur}/${total}...`);
-      });
+      const blob = await generatePDFBlob(
+        project,
+        (cur, total) => {
+          setExportProgress(`Merender PDF ${cur}/${total}...`);
+        },
+        resolvedPageRange.indices
+      );
       const baseFileName = sanitizeFileName(
         project.settings.fileName.trim() || getDocumentBaseTitle(project.settings, project.pages)
       );
-      const fileName = `${baseFileName}.pdf`;
+      const fileName = buildExportFileNameWithRange(baseFileName, resolvedPageRange, 'pdf');
       const file = new File([blob], fileName, { type: 'application/pdf' });
       if (navigator.canShare && !navigator.canShare({ files: [file] })) {
         triggerBlobDownload(blob, fileName);
@@ -1062,7 +1288,7 @@ export default function App() {
   };
 
   const handlePrint = () => {
-    if (!validateBeforeExport()) return;
+    if (!validateBeforeExport() || !validatePageRangeSelection()) return;
     if (project.settings.paperSize === 'F4') {
       setShowF4PrintModal(true);
       return;
@@ -1077,14 +1303,22 @@ export default function App() {
     const first = resolvePageConfig(project.settings, project.pages[0]);
     return project.pages.some((pg) => {
       const cfg = resolvePageConfig(project.settings, pg);
-      return cfg.gridPreset !== first.gridPreset || cfg.orientation !== first.orientation;
+      return (
+        cfg.gridPreset !== first.gridPreset ||
+        cfg.cols !== first.cols ||
+        cfg.rows !== first.rows ||
+        cfg.orientation !== first.orientation ||
+        cfg.photoSizePreset !== first.photoSizePreset
+      );
     });
   }, [project.pages, project.settings]);
   const gridLabel = hasMixedLayouts
     ? `Campuran (Hal. ${safePageIndex + 1}: ${currentLayout.cols}×${currentLayout.rows})`
-    : `${GRID_PRESETS[currentLayout.gridPreset].shortLabel} · ${
-        currentLayout.orientation === 'portrait' ? 'Portrait' : 'Landscape'
-      }`;
+    : `${getGridShortLabel(currentLayout.gridPreset, currentLayout.cols, currentLayout.rows)}${
+        currentLayout.photoSizePreset !== 'auto'
+          ? ` · ${PHOTO_SIZE_PRESETS[currentLayout.photoSizePreset].shortLabel}`
+          : ''
+      } · ${currentLayout.orientation === 'portrait' ? 'Portrait' : 'Landscape'}`;
 
   return (
     <>
@@ -1226,6 +1460,14 @@ export default function App() {
                 totalPages={project.pages.length}
                 onChange={updateSettings}
                 onChangeGridPreset={(preset) => handleUpdatePageConfig(safePageIndex, { gridPreset: preset })}
+                onChangeCustomGrid={(cols, rows) =>
+                  handleUpdatePageConfig(safePageIndex, {
+                    gridPreset: 'custom',
+                    customCols: cols,
+                    customRows: rows,
+                  })
+                }
+                onChangePhotoSize={(sizePatch) => handleUpdatePageConfig(safePageIndex, sizePatch)}
                 onChangeOrientation={(orient) => handleUpdatePageConfig(safePageIndex, { orientation: orient })}
                 onChangePhotoFitMode={(mode) => handleUpdatePageConfig(safePageIndex, { photoFitMode: mode })}
                 onApplyLayoutToAllPages={handleApplyLayoutToAllPages}
@@ -1258,9 +1500,15 @@ export default function App() {
               settings={project.settings}
               photoCount={photoList.length}
               pageCount={project.pages.length}
+              currentPageIndex={safePageIndex}
+              pageRangeMode={pageRangeMode}
+              customPageRange={customPageRange}
+              resolvedPageRange={resolvedPageRange}
               exportingType={exportingType}
               exportProgress={exportProgress}
               onChangeFileName={(fileName) => updateSettings({ fileName })}
+              onChangePageRangeMode={setPageRangeMode}
+              onChangeCustomPageRange={setCustomPageRange}
               onDownloadDOCX={() => void handleDownloadDOCX()}
               onDownloadPDF={() => void handleDownloadPDF()}
               onSharePDF={() => void handleSharePDF()}
@@ -1302,6 +1550,8 @@ export default function App() {
                   pages={project.pages}
                   currentPageIndex={safePageIndex}
                   defaultGridPreset={project.settings.gridPreset}
+                  defaultCustomCols={project.settings.customCols}
+                  defaultCustomRows={project.settings.customRows}
                   compressionQuality={project.settings.compressionQuality}
                   onChangeCompressionQuality={(compressionQuality) =>
                     updateSettings({ compressionQuality })
@@ -1324,6 +1574,8 @@ export default function App() {
                   currentPageIndex={safePageIndex}
                   photos={project.photos}
                   gridPreset={project.settings.gridPreset}
+                  customCols={project.settings.customCols}
+                  customRows={project.settings.customRows}
                   layoutMode={project.settings.layoutMode}
                   onChangeLayoutMode={handleChangeLayoutMode}
                   onSelectPage={setCurrentPageIndex}
@@ -1343,6 +1595,8 @@ export default function App() {
                   currentPageIndex={safePageIndex}
                   photos={project.photos}
                   defaultGridPreset={project.settings.gridPreset}
+                  defaultCustomCols={project.settings.customCols}
+                  defaultCustomRows={project.settings.customRows}
                   defaultOrientation={project.settings.orientation}
                   defaultPhotoFitMode={project.settings.photoFitMode}
                   titleMode={project.settings.titleMode}
@@ -1371,6 +1625,8 @@ export default function App() {
                 pages={project.pages}
                 currentPageIndex={safePageIndex}
                 defaultGridPreset={project.settings.gridPreset}
+                defaultCustomCols={project.settings.customCols}
+                defaultCustomRows={project.settings.customRows}
                 compressionQuality={project.settings.compressionQuality}
                 onChangeCompressionQuality={(compressionQuality) =>
                   updateSettings({ compressionQuality })
@@ -1396,6 +1652,8 @@ export default function App() {
                 currentPageIndex={safePageIndex}
                 photos={project.photos}
                 gridPreset={project.settings.gridPreset}
+                customCols={project.settings.customCols}
+                customRows={project.settings.customRows}
                 layoutMode={project.settings.layoutMode}
                 onChangeLayoutMode={handleChangeLayoutMode}
                 onSelectPage={setCurrentPageIndex}
@@ -1443,6 +1701,8 @@ export default function App() {
                   currentPageIndex={safePageIndex}
                   photos={project.photos}
                   defaultGridPreset={project.settings.gridPreset}
+                  defaultCustomCols={project.settings.customCols}
+                  defaultCustomRows={project.settings.customRows}
                   defaultOrientation={project.settings.orientation}
                   defaultPhotoFitMode={project.settings.photoFitMode}
                   titleMode={project.settings.titleMode}
@@ -1466,6 +1726,14 @@ export default function App() {
                     totalPages={project.pages.length}
                     onChange={updateSettings}
                     onChangeGridPreset={(preset) => handleUpdatePageConfig(safePageIndex, { gridPreset: preset })}
+                    onChangeCustomGrid={(cols, rows) =>
+                      handleUpdatePageConfig(safePageIndex, {
+                        gridPreset: 'custom',
+                        customCols: cols,
+                        customRows: rows,
+                      })
+                    }
+                    onChangePhotoSize={(sizePatch) => handleUpdatePageConfig(safePageIndex, sizePatch)}
                     onChangeOrientation={(orient) => handleUpdatePageConfig(safePageIndex, { orientation: orient })}
                     onChangePhotoFitMode={(mode) => handleUpdatePageConfig(safePageIndex, { photoFitMode: mode })}
                     onApplyLayoutToAllPages={handleApplyLayoutToAllPages}
@@ -1499,10 +1767,16 @@ export default function App() {
                 settings={project.settings}
                 photoCount={photoList.length}
                 pageCount={project.pages.length}
+                currentPageIndex={safePageIndex}
+                pageRangeMode={pageRangeMode}
+                customPageRange={customPageRange}
+                resolvedPageRange={resolvedPageRange}
                 layoutSummary={`${paperLabel} · ${gridLabel}`}
                 exportingType={exportingType}
                 exportProgress={exportProgress}
                 onChangeFileName={(fileName) => updateSettings({ fileName })}
+                onChangePageRangeMode={setPageRangeMode}
+                onChangeCustomPageRange={setCustomPageRange}
                 onDownloadDOCX={() => void handleDownloadDOCX()}
                 onDownloadPDF={() => void handleDownloadPDF()}
                 onSharePDF={() => void handleSharePDF()}
@@ -1739,7 +2013,12 @@ export default function App() {
         <OfflineIndicator />
       </div>
 
-      <PrintPagesRoot settings={project.settings} pages={project.pages} photos={project.photos} />
+      <PrintPagesRoot
+        settings={project.settings}
+        pages={project.pages}
+        photos={project.photos}
+        printPageIndices={resolvedPageRange.indices}
+      />
     </>
   );
 }

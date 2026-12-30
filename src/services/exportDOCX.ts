@@ -21,7 +21,7 @@ import {
 } from 'docx';
 import { PAPER_DIMENSIONS_MM, ProjectDocument } from '../types/document';
 import { renderEditedPhotoForExport } from '../utils/imageProcessor';
-import { computePageLayout, mixHexWithWhite, MM_TO_EMU, MM_TO_TWIP } from '../utils/layoutEngine';
+import { computePageLayout, mixHexWithWhite, MM_TO_TWIP } from '../utils/layoutEngine';
 
 const MM_TO_DOCX_PX = 96 / 25.4;
 
@@ -51,33 +51,47 @@ function mapAlignment(align: 'left' | 'center' | 'right') {
 
 export async function generateDOCXBlob(
   project: ProjectDocument,
-  onProgress?: (currentPage: number, totalPages: number) => void
+  onProgress?: (currentPage: number, totalPages: number) => void,
+  selectedPageIndices?: number[]
 ): Promise<Blob> {
   const { settings, pages, photos } = project;
   const basePaper = PAPER_DIMENSIONS_MM[settings.paperSize];
+  const indicesToExport =
+    selectedPageIndices && selectedPageIndices.length > 0
+      ? selectedPageIndices.filter((i) => i >= 0 && i < pages.length)
+      : pages.map((_, i) => i);
+
+  if (indicesToExport.length === 0) {
+    throw new Error('Tidak ada halaman yang dipilih untuk diekspor.');
+  }
 
   const sections = [];
 
-  for (let pageIdx = 0; pageIdx < pages.length; pageIdx++) {
+  for (let outIdx = 0; outIdx < indicesToExport.length; outIdx++) {
+    const pageIdx = indicesToExport[outIdx];
     const page = pages[pageIdx];
-    onProgress?.(pageIdx + 1, pages.length);
+    onProgress?.(outIdx + 1, indicesToExport.length);
 
     const layout = computePageLayout(settings, page, pageIdx);
     const isPageLandscape = layout.orientation === 'landscape';
 
-    // Reserve vertical safety cushion in Word so table + borders + trailing paragraph never spill onto an accidental blank page
-    const safeGridHeightMm = Math.max(40, layout.gridHeightMm - (layout.hasTitleBox ? 5 : 3.5));
+    // Reserve vertical safety cushion in Word only for auto-fit mode so table never spills onto an accidental blank page
+    const safeGridHeightMm = layout.isFixedPhotoSize
+      ? layout.gridHeightMm
+      : Math.max(40, layout.gridHeightMm - (layout.hasTitleBox ? 5 : 3.5));
     const totalColsGapMm = layout.gapMm * Math.max(0, layout.cols - 1);
     const totalRowsGapMm = layout.gapMm * Math.max(0, layout.rows - 1);
 
-    const uniformCellWidthMm = Math.max(10, (layout.gridWidthMm - totalColsGapMm) / layout.cols);
-    const uniformCellHeightMm = Math.max(10, (safeGridHeightMm - totalRowsGapMm) / layout.rows);
+    const uniformCellWidthMm = layout.isFixedPhotoSize
+      ? layout.cellWidthMm
+      : Math.max(10, (layout.gridWidthMm - totalColsGapMm) / layout.cols);
+    const uniformCellHeightMm = layout.isFixedPhotoSize
+      ? layout.cellHeightMm
+      : Math.max(10, (safeGridHeightMm - totalRowsGapMm) / layout.rows);
     const halfGapMm = layout.gapMm / 2;
 
-    // Slight sub-millimeter inset inside each cell guarantees border outline never clips or triggers row expansion in Word
-    const borderInsetMm = settings.borderEnabled && settings.borderThicknessMm > 0
-      ? Math.min(0.6, settings.borderThicknessMm * 1.1)
-      : 0.15;
+    // Since photo border is rendered crisply onto the image canvas, only tiny sub-millimeter safety inset is needed
+    const borderInsetMm = 0.15;
     const renderCellWidthMm = Math.max(8, uniformCellWidthMm - borderInsetMm);
     const renderCellHeightMm = Math.max(8, uniformCellHeightMm - borderInsetMm);
 
@@ -91,7 +105,6 @@ export async function generateDOCXBlob(
     const totalTableWidthTwip = colWidthsTwip.reduce((acc, val) => acc + val, 0);
 
     const borderHex = settings.borderColor.replace('#', '').toUpperCase() || '9CA3AF';
-    const borderWidthEmu = Math.max(3600, Math.round(settings.borderThicknessMm * MM_TO_EMU));
     const borderSizeEighthPt = Math.max(2, Math.round((settings.borderThicknessMm / 0.352778) * 8));
 
     const children: (Paragraph | Table)[] = [];
@@ -256,7 +269,22 @@ export async function generateDOCXBlob(
       }
     }
 
-    // Build fixed-layout Grid Table (4x4 for 16 photos, or 2x4 for 8 photos)
+    // Optional vertical centering spacer for fixed photo print sizes (e.g. 3R, 4R, pas foto)
+    if (layout.isFixedPhotoSize && layout.gridOffsetYmm > 1) {
+      children.push(
+        new Paragraph({
+          spacing: {
+            before: 0,
+            after: 0,
+            line: Math.max(20, Math.round(layout.gridOffsetYmm * MM_TO_TWIP)),
+            lineRule: LineRuleType.EXACT,
+          },
+          children: [new TextRun({ text: '', size: 2 })],
+        })
+      );
+    }
+
+    // Build fixed-layout Grid Table (supports dynamic p x q grids and exact print sizes)
     const tableRows: TableRow[] = [];
 
     for (let rowIdx = 0; rowIdx < layout.rows; rowIdx++) {
@@ -286,7 +314,12 @@ export async function generateDOCXBlob(
             photo,
             renderCellWidthMm,
             renderCellHeightMm,
-            layout.photoFitMode
+            layout.photoFitMode,
+            {
+              enabled: settings.borderEnabled && settings.borderThicknessMm > 0,
+              color: settings.borderColor,
+              thicknessMm: settings.borderThicknessMm,
+            }
           );
           const { bytes, type } = dataUrlToUint8Array(rendered.dataUrl);
 
@@ -304,17 +337,7 @@ export async function generateDOCXBlob(
                   width: imgWidthPx,
                   height: imgHeightPx,
                 },
-                outline:
-                  settings.borderEnabled && settings.borderThicknessMm > 0
-                    ? {
-                        type: 'solidFill',
-                        solidFillType: 'rgb',
-                        value: borderHex,
-                        width: borderWidthEmu,
-                        cap: 'SQUARE',
-                        compoundLine: 'SINGLE',
-                      }
-                    : { type: 'noFill' },
+                outline: { type: 'noFill' },
               }),
             ],
           });

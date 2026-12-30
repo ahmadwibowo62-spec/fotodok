@@ -25,11 +25,21 @@ function hexToRgb(hex: string): [number, number, number] {
 
 export async function generatePDFBlob(
   project: ProjectDocument,
-  onProgress?: (currentPage: number, totalPages: number) => void
+  onProgress?: (currentPage: number, totalPages: number) => void,
+  selectedPageIndices?: number[]
 ): Promise<Blob> {
   const { settings, pages, photos } = project;
   const basePaper = PAPER_DIMENSIONS_MM[settings.paperSize];
-  const firstConfig = resolvePageConfig(settings, pages[0]);
+  const indicesToExport =
+    selectedPageIndices && selectedPageIndices.length > 0
+      ? selectedPageIndices.filter((i) => i >= 0 && i < pages.length)
+      : pages.map((_, i) => i);
+
+  if (indicesToExport.length === 0) {
+    throw new Error('Tidak ada halaman yang dipilih untuk diekspor.');
+  }
+
+  const firstConfig = resolvePageConfig(settings, pages[indicesToExport[0]]);
   const firstOrient = firstConfig.orientation === 'landscape' ? 'l' : 'p';
 
   const pdf = new jsPDF({
@@ -39,14 +49,15 @@ export async function generatePDFBlob(
     compress: true,
   });
 
-  for (let pageIdx = 0; pageIdx < pages.length; pageIdx++) {
+  for (let outIdx = 0; outIdx < indicesToExport.length; outIdx++) {
+    const pageIdx = indicesToExport[outIdx];
     const page = pages[pageIdx];
-    onProgress?.(pageIdx + 1, pages.length);
+    onProgress?.(outIdx + 1, indicesToExport.length);
 
     const layout = computePageLayout(settings, page, pageIdx);
     const pageOrient = layout.orientation === 'landscape' ? 'l' : 'p';
 
-    if (pageIdx > 0) {
+    if (outIdx > 0) {
       pdf.addPage([basePaper.width, basePaper.height], pageOrient);
     }
 
@@ -154,14 +165,15 @@ export async function generatePDFBlob(
       });
     }
 
-    // 2. Render Dynamic Photo Grid (4x4 or 2x4)
-    const gridStartY = layout.margins.top + layout.titleHeightMm + layout.titleSpacingMm;
+    // 2. Render Dynamic Photo Grid (p x q, auto-fit or exact fixed print size)
+    const gridStartX = layout.effectiveLeftMm + layout.gridOffsetXmm;
+    const gridStartY = layout.margins.top + layout.titleHeightMm + layout.titleSpacingMm + layout.gridOffsetYmm;
     const [br, bg, bb] = hexToRgb(settings.borderColor);
 
     for (let rowIdx = 0; rowIdx < layout.rows; rowIdx++) {
       for (let colIdx = 0; colIdx < layout.cols; colIdx++) {
         const slotIdx = rowIdx * layout.cols + colIdx;
-        const cellX = layout.effectiveLeftMm + colIdx * (layout.cellWidthMm + layout.gapMm);
+        const cellX = gridStartX + colIdx * (layout.cellWidthMm + layout.gapMm);
         const cellY = gridStartY + rowIdx * (layout.cellHeightMm + layout.gapMm);
 
         const photoId = page.slots[slotIdx] ?? null;
@@ -191,9 +203,18 @@ export async function generatePDFBlob(
           );
 
           if (settings.borderEnabled && settings.borderThicknessMm > 0) {
+            const t = settings.borderThicknessMm;
+            const halfT = t / 2;
+            const rect = rendered.contentRectMm;
             pdf.setDrawColor(br, bg, bb);
-            pdf.setLineWidth(settings.borderThicknessMm);
-            pdf.rect(drawX, drawY, rendered.renderWidthMm, rendered.renderHeightMm, 'S');
+            pdf.setLineWidth(t);
+            pdf.rect(
+              drawX + rect.xMm + halfT,
+              drawY + rect.yMm + halfT,
+              Math.max(1, rect.wMm - t),
+              Math.max(1, rect.hMm - t),
+              'S'
+            );
           }
         } else if (settings.showEmptySlotsOnExport) {
           pdf.setDrawColor(br, bg, bb);

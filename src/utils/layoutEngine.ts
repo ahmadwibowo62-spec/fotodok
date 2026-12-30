@@ -1,12 +1,17 @@
 import {
+  clampGridDimension,
+  clampPhotoDimensionMm,
   DocumentSettings,
   getGridDimensions,
+  getResolvedPhotoSizeMm,
   GridPreset,
   MarginsMm,
   Orientation,
   PageData,
   PAPER_DIMENSIONS_MM,
   PhotoFitMode,
+  PhotoSizeOrientation,
+  PhotoSizePreset,
   TitleFrameStyle,
 } from '../types/document';
 
@@ -34,6 +39,12 @@ export interface ComputedPageLayout {
   pageHeightMm: number;
   orientation: Orientation;
   gridPreset: GridPreset;
+  customCols: number;
+  customRows: number;
+  photoSizePreset: PhotoSizePreset;
+  photoSizeOrientation: PhotoSizeOrientation;
+  photoSizeLabel: string;
+  isFixedPhotoSize: boolean;
   photoFitMode: PhotoFitMode;
   margins: MarginsMm;
   bindingGutterMm: number;
@@ -58,6 +69,14 @@ export interface ComputedPageLayout {
   slotsPerPage: number;
   gridWidthMm: number;
   gridHeightMm: number;
+  gridOffsetXmm: number;
+  gridOffsetYmm: number;
+  availGridWidthMm: number;
+  availGridHeightMm: number;
+  gridOverflowsWidth: boolean;
+  gridOverflowsHeight: boolean;
+  maxFitCols: number;
+  maxFitRows: number;
   gapMm: number;
   cellWidthMm: number;
   cellHeightMm: number;
@@ -69,10 +88,38 @@ export interface MarginValidationResult {
 }
 
 export function resolvePageConfig(settings: DocumentSettings, page?: PageData) {
-  const gridPreset: GridPreset = page?.gridPreset || settings.gridPreset;
-  const orientation: Orientation = page?.orientation || settings.orientation;
-  const photoFitMode: PhotoFitMode = page?.photoFitMode || settings.photoFitMode;
-  return { gridPreset, orientation, photoFitMode };
+  const gridPreset: GridPreset = page?.gridPreset || settings.gridPreset || 'grid16';
+  const customCols = clampGridDimension(page?.customCols ?? settings.customCols, 4);
+  const customRows = clampGridDimension(page?.customRows ?? settings.customRows, 4);
+  const { cols, rows, slotsPerPage } = getGridDimensions(gridPreset, customCols, customRows);
+  const orientation: Orientation = page?.orientation || settings.orientation || 'portrait';
+  const photoFitMode: PhotoFitMode = page?.photoFitMode || settings.photoFitMode || 'cover';
+  const photoSizePreset: PhotoSizePreset = page?.photoSizePreset ?? settings.photoSizePreset ?? 'auto';
+  const photoSizeOrientation: PhotoSizeOrientation =
+    page?.photoSizeOrientation ?? settings.photoSizeOrientation ?? 'portrait';
+  const customPhotoWidthMm = clampPhotoDimensionMm(
+    page?.customPhotoWidthMm ?? settings.customPhotoWidthMm,
+    89
+  );
+  const customPhotoHeightMm = clampPhotoDimensionMm(
+    page?.customPhotoHeightMm ?? settings.customPhotoHeightMm,
+    127
+  );
+
+  return {
+    gridPreset,
+    customCols,
+    customRows,
+    cols,
+    rows,
+    slotsPerPage,
+    orientation,
+    photoFitMode,
+    photoSizePreset,
+    photoSizeOrientation,
+    customPhotoWidthMm,
+    customPhotoHeightMm,
+  };
 }
 
 export function getEffectivePaperDimensions(
@@ -227,13 +274,24 @@ export function computePageLayout(
   page: PageData,
   pageIndex: number
 ): ComputedPageLayout {
-  const { gridPreset, orientation, photoFitMode } = resolvePageConfig(settings, page);
+  const {
+    gridPreset,
+    customCols,
+    customRows,
+    cols,
+    rows,
+    slotsPerPage,
+    orientation,
+    photoFitMode,
+    photoSizePreset,
+    photoSizeOrientation,
+    customPhotoWidthMm,
+    customPhotoHeightMm,
+  } = resolvePageConfig(settings, page);
   const { widthMm: pageWidthMm, heightMm: pageHeightMm } = getEffectivePaperDimensions(settings, page);
   const margins = settings.margins;
   const bindingGutterMm = Math.max(0, settings.bindingGutterMm || 0);
   const effectiveLeftMm = margins.left + bindingGutterMm;
-
-  const { cols, rows, slotsPerPage } = getGridDimensions(gridPreset);
 
   const contentWidthMm = Math.max(40, pageWidthMm - effectiveLeftMm - margins.right);
   const contentHeightMm = Math.max(60, pageHeightMm - margins.top - margins.bottom);
@@ -271,18 +329,64 @@ export function computePageLayout(
   const footerHeightMm = settings.showPageNumbers ? 7 : 0;
 
   const gapMm = Math.max(0, Math.min(12, settings.gapMm));
-  const gridWidthMm = contentWidthMm;
-  const rawGridHeightMm = contentHeightMm - titleHeightMm - titleSpacingMm - footerHeightMm;
-  const gridHeightMm = Math.max(40, rawGridHeightMm);
+  const availGridWidthMm = contentWidthMm;
+  const availGridHeightMm = Math.max(40, contentHeightMm - titleHeightMm - titleSpacingMm - footerHeightMm);
 
-  const cellWidthMm = (gridWidthMm - gapMm * (cols - 1)) / cols;
-  const cellHeightMm = (gridHeightMm - gapMm * (rows - 1)) / rows;
+  const fixedSize = getResolvedPhotoSizeMm(
+    photoSizePreset,
+    photoSizeOrientation,
+    customPhotoWidthMm,
+    customPhotoHeightMm
+  );
+
+  let gridWidthMm = availGridWidthMm;
+  let gridHeightMm = availGridHeightMm;
+  let cellWidthMm = (gridWidthMm - gapMm * (cols - 1)) / cols;
+  let cellHeightMm = (gridHeightMm - gapMm * (rows - 1)) / rows;
+  let gridOffsetXmm = 0;
+  let gridOffsetYmm = 0;
+  let gridOverflowsWidth = false;
+  let gridOverflowsHeight = false;
+  let maxFitCols = cols;
+  let maxFitRows = rows;
+  let photoSizeLabel = 'Otomatis';
+  let isFixedPhotoSize = false;
+
+  if (fixedSize) {
+    isFixedPhotoSize = true;
+    photoSizeLabel = fixedSize.label;
+    cellWidthMm = fixedSize.widthMm;
+    cellHeightMm = fixedSize.heightMm;
+    gridWidthMm = cols * cellWidthMm + gapMm * Math.max(0, cols - 1);
+    gridHeightMm = rows * cellHeightMm + gapMm * Math.max(0, rows - 1);
+    gridOffsetXmm = Math.max(0, (availGridWidthMm - gridWidthMm) / 2);
+    gridOffsetYmm = Math.max(0, (availGridHeightMm - gridHeightMm) / 2);
+    gridOverflowsWidth = gridWidthMm > availGridWidthMm + 0.25;
+    gridOverflowsHeight = gridHeightMm > availGridHeightMm + 0.25;
+    maxFitCols = Math.max(1, Math.min(10, Math.floor((availGridWidthMm + gapMm) / (cellWidthMm + gapMm))));
+    maxFitRows = Math.max(1, Math.min(10, Math.floor((availGridHeightMm + gapMm) / (cellHeightMm + gapMm))));
+  } else if (gridPreset === 'grid3' && cols === 1 && rows === 3) {
+    // Auto 3 Foto (1×3) Rapi Pas: clamp frame aspect to ~3:2 so photos never stretch into flat panoramic strips
+    const maxBalancedWidthMm = cellHeightMm * 1.52;
+    if (cellWidthMm > maxBalancedWidthMm) {
+      cellWidthMm = Math.round(maxBalancedWidthMm * 10) / 10;
+      gridWidthMm = cellWidthMm;
+      gridOffsetXmm = Math.max(0, (availGridWidthMm - gridWidthMm) / 2);
+    }
+    photoSizeLabel = 'Auto Rapi Pas';
+  }
 
   return {
     pageWidthMm,
     pageHeightMm,
     orientation,
     gridPreset,
+    customCols,
+    customRows,
+    photoSizePreset,
+    photoSizeOrientation,
+    photoSizeLabel,
+    isFixedPhotoSize,
     photoFitMode,
     margins,
     bindingGutterMm,
@@ -307,6 +411,14 @@ export function computePageLayout(
     slotsPerPage,
     gridWidthMm,
     gridHeightMm,
+    gridOffsetXmm,
+    gridOffsetYmm,
+    availGridWidthMm,
+    availGridHeightMm,
+    gridOverflowsWidth,
+    gridOverflowsHeight,
+    maxFitCols,
+    maxFitRows,
     gapMm,
     cellWidthMm,
     cellHeightMm,

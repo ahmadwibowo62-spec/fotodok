@@ -191,13 +191,15 @@ export async function renderEditedPhotoForExport(
   photo: PhotoItem,
   cellWidthMm: number,
   cellHeightMm: number,
-  globalFitMode: PhotoFitMode
+  globalFitMode: PhotoFitMode,
+  border?: { enabled: boolean; color: string; thicknessMm: number }
 ): Promise<{
   dataUrl: string;
   renderWidthMm: number;
   renderHeightMm: number;
   pixelWidth: number;
   pixelHeight: number;
+  contentRectMm: { xMm: number; yMm: number; wMm: number; hMm: number };
 }> {
   const effectiveFit = photo.fitMode === 'inherit' ? globalFitMode : photo.fitMode;
   const img = await loadImageElement(photo.dataUrl);
@@ -259,6 +261,14 @@ export async function renderEditedPhotoForExport(
     ? (photo.panY / 50) * (Math.max(0, drawH - targetPxH) / 2)
     : (photo.panY / 100) * targetPxH * 0.5;
 
+  // Actual visible photo bounding box clamped to canvas bounds (for crisp 4-sided border hugging photo)
+  const visLeftPx = Math.max(0, targetPxW / 2 + shiftX - drawW / 2);
+  const visTopPx = Math.max(0, targetPxH / 2 + shiftY - drawH / 2);
+  const visRightPx = Math.min(targetPxW, targetPxW / 2 + shiftX + drawW / 2);
+  const visBottomPx = Math.min(targetPxH, targetPxH / 2 + shiftY + drawH / 2);
+  const visWPx = Math.max(1, visRightPx - visLeftPx);
+  const visHPx = Math.max(1, visBottomPx - visTopPx);
+
   ctx.save();
   ctx.translate(targetPxW / 2 + shiftX, targetPxH / 2 + shiftY);
   ctx.rotate((photo.rotation * Math.PI) / 180);
@@ -270,6 +280,31 @@ export async function renderEditedPhotoForExport(
   ctx.drawImage(img, -unrotatedDrawW / 2, -unrotatedDrawH / 2, unrotatedDrawW, unrotatedDrawH);
   ctx.restore();
 
+  // Optional baked 4-sided full border (used for DOCX so MS Word, Google Docs, WPS, LibreOffice never clip any side)
+  if (border?.enabled && border.thicknessMm > 0) {
+    const pxPerMmX = targetPxW / Math.max(1, cellWidthMm);
+    const strokePx = Math.max(1.5, border.thicknessMm * pxPerMmX);
+    const halfStroke = strokePx / 2;
+    ctx.save();
+    ctx.strokeStyle = border.color || '#111827';
+    ctx.lineWidth = strokePx;
+    ctx.lineJoin = 'miter';
+    ctx.strokeRect(
+      visLeftPx + halfStroke,
+      visTopPx + halfStroke,
+      Math.max(1, visWPx - strokePx),
+      Math.max(1, visHPx - strokePx)
+    );
+    ctx.restore();
+  }
+
+  const contentRectMm = {
+    xMm: (visLeftPx / targetPxW) * cellWidthMm,
+    yMm: (visTopPx / targetPxH) * cellHeightMm,
+    wMm: (visWPx / targetPxW) * cellWidthMm,
+    hMm: (visHPx / targetPxH) * cellHeightMm,
+  };
+
   const exportedDataUrl = canvas.toDataURL('image/jpeg', 0.9);
   return {
     dataUrl: exportedDataUrl,
@@ -277,5 +312,6 @@ export async function renderEditedPhotoForExport(
     renderHeightMm: cellHeightMm,
     pixelWidth: targetPxW,
     pixelHeight: targetPxH,
+    contentRectMm,
   };
 }

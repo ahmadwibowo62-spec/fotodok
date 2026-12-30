@@ -30,6 +30,8 @@ interface PhotoUploaderProps {
   pages: PageData[];
   currentPageIndex: number;
   defaultGridPreset: GridPreset;
+  defaultCustomCols?: number;
+  defaultCustomRows?: number;
   compressionQuality: CompressionQuality;
   onChangeCompressionQuality: (quality: CompressionQuality) => void;
   onSelectPage: (pageIndex: number) => void;
@@ -49,6 +51,8 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
   pages,
   currentPageIndex,
   defaultGridPreset,
+  defaultCustomCols = 4,
+  defaultCustomRows = 4,
   compressionQuality,
   onChangeCompressionQuality,
   onSelectPage,
@@ -220,7 +224,11 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
       {(() => {
         const activePg = pages[currentPageIndex] || pages[0];
         const pgPreset = activePg?.gridPreset || defaultGridPreset;
-        const { cols, rows, slotsPerPage } = getGridDimensions(pgPreset);
+        const { cols, rows, slotsPerPage } = getGridDimensions(
+          pgPreset,
+          activePg?.customCols ?? defaultCustomCols,
+          activePg?.customRows ?? defaultCustomRows
+        );
         const filledCount = activePg
           ? activePg.slots.slice(0, slotsPerPage).filter(Boolean).length
           : 0;
@@ -258,7 +266,11 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
                   Pilih Hal:
                 </span>
                 {pages.map((pg, idx) => {
-                  const pgCap = getGridDimensions(pg.gridPreset || defaultGridPreset).slotsPerPage;
+                  const pgCap = getGridDimensions(
+                    pg.gridPreset || defaultGridPreset,
+                    pg.customCols ?? defaultCustomCols,
+                    pg.customRows ?? defaultCustomRows
+                  ).slotsPerPage;
                   const pgFilled = pg.slots.slice(0, pgCap).filter(Boolean).length;
                   const isActive = idx === currentPageIndex;
                   return (
@@ -454,7 +466,11 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
             <span>
               {(() => {
                 const pg = pages[currentPageIndex] || pages[0];
-                const dims = getGridDimensions(pg?.gridPreset || defaultGridPreset);
+                const dims = getGridDimensions(
+                  pg?.gridPreset || defaultGridPreset,
+                  pg?.customCols ?? defaultCustomCols,
+                  pg?.customRows ?? defaultCustomRows
+                );
                 return `Belum ada foto diunggah. Unggah foto untuk menyusun dokumen ${dims.cols} × ${dims.rows} otomatis.`;
               })()}
             </span>

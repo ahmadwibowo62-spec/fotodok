@@ -8,12 +8,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  clampGridDimension,
   getGridDimensions,
   GridPreset,
   Orientation,
   PageData,
   PhotoFitMode,
   PhotoItem,
+  PhotoSizeOrientation,
+  PhotoSizePreset,
   TitleMode,
 } from '../types/document';
 
@@ -22,6 +25,8 @@ interface PageManagerProps {
   currentPageIndex: number;
   photos: Record<string, PhotoItem>;
   defaultGridPreset: GridPreset;
+  defaultCustomCols?: number;
+  defaultCustomRows?: number;
   defaultOrientation: Orientation;
   defaultPhotoFitMode: PhotoFitMode;
   titleMode: TitleMode;
@@ -38,6 +43,12 @@ interface PageManagerProps {
     index: number,
     patch: {
       gridPreset?: GridPreset;
+      customCols?: number;
+      customRows?: number;
+      photoSizePreset?: PhotoSizePreset;
+      photoSizeOrientation?: PhotoSizeOrientation;
+      customPhotoWidthMm?: number;
+      customPhotoHeightMm?: number;
       orientation?: Orientation;
       photoFitMode?: PhotoFitMode | undefined;
       hideTitle?: boolean;
@@ -50,6 +61,8 @@ export const PageManager: React.FC<PageManagerProps> = ({
   currentPageIndex,
   photos,
   defaultGridPreset,
+  defaultCustomCols = 4,
+  defaultCustomRows = 4,
   defaultOrientation,
   defaultPhotoFitMode,
   titleMode,
@@ -76,14 +89,14 @@ export const PageManager: React.FC<PageManagerProps> = ({
           <span>+ TAMBAH LEMBAR</span>
         </button>
 
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
             onClick={() => onAddPageWithPreset('grid16')}
             className="flex min-h-[38px] items-center justify-center rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
             title="Tambah lembar isi 16 foto (4×4)"
           >
-            + 16 Foto
+            + 16 Foto (4×4)
           </button>
 
           <button
@@ -93,6 +106,15 @@ export const PageManager: React.FC<PageManagerProps> = ({
             title="Tambah lembar isi 8 foto Landscape (2×4)"
           >
             + 8 Landscape
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onAddPageWithPreset('grid3')}
+            className="flex min-h-[38px] items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+            title="Tambah lembar Auto 3 foto (1×3) rapi pas"
+          >
+            + 3 Auto (1×3)
           </button>
 
           <button
@@ -134,9 +156,15 @@ export const PageManager: React.FC<PageManagerProps> = ({
       <div className="space-y-2.5">
         {pages.map((page, idx) => {
           const pagePreset = page.gridPreset || defaultGridPreset;
+          const pageCustomCols = page.customCols ?? defaultCustomCols;
+          const pageCustomRows = page.customRows ?? defaultCustomRows;
           const pageOrient = page.orientation || defaultOrientation;
           const pageFit = page.photoFitMode;
-          const { cols, rows, slotsPerPage } = getGridDimensions(pagePreset);
+          const { cols, rows, slotsPerPage } = getGridDimensions(
+            pagePreset,
+            pageCustomCols,
+            pageCustomRows
+          );
           const visibleSlots = Array.from({ length: slotsPerPage }, (_, i) => page.slots[i] ?? null);
           const filledCount = visibleSlots.filter((id) => Boolean(id && photos[id])).length;
           const isCurrent = idx === currentPageIndex;
@@ -157,7 +185,11 @@ export const PageManager: React.FC<PageManagerProps> = ({
                   onClick={() => onSelectPage(idx)}
                   className={`grid shrink-0 gap-0.5 rounded border border-slate-300 bg-white p-1 shadow-xs ${
                     pageOrient === 'landscape' ? 'h-11 w-14' : 'h-14 w-11'
-                  } ${cols === 2 ? 'grid-cols-2' : 'grid-cols-4'}`}
+                  }`}
+                  style={{
+                    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                    gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+                  }}
                   title={`Pilih Halaman ${idx + 1}`}
                 >
                   {visibleSlots.map((pid, sIdx) => (
@@ -228,16 +260,16 @@ export const PageManager: React.FC<PageManagerProps> = ({
               {/* Per-page Sheet Model, Orientation & Frame Arrangement (Expanded on Active Page) */}
               {isCurrent && (
                 <div className="mt-2.5 space-y-2 border-t border-slate-200/80 pt-2.5">
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="space-y-2">
                     <div>
                       <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                        Model Lembar
+                        Jumlah Foto (Grid p × q)
                       </span>
                       <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5">
                         <button
                           type="button"
                           onClick={() => onUpdatePageConfig(idx, { gridPreset: 'grid16' })}
-                          className={`min-h-[32px] rounded-md px-1.5 text-[11px] font-semibold transition ${
+                          className={`min-h-[32px] rounded-md px-1 text-[11px] font-semibold transition ${
                             pagePreset === 'grid16'
                               ? 'bg-white text-[#163A63] shadow-xs'
                               : 'text-slate-600 hover:text-slate-900'
@@ -248,7 +280,7 @@ export const PageManager: React.FC<PageManagerProps> = ({
                         <button
                           type="button"
                           onClick={() => onUpdatePageConfig(idx, { gridPreset: 'grid8' })}
-                          className={`min-h-[32px] rounded-md px-1.5 text-[11px] font-semibold transition ${
+                          className={`min-h-[32px] rounded-md px-1 text-[11px] font-semibold transition ${
                             pagePreset === 'grid8'
                               ? 'bg-white text-[#163A63] shadow-xs'
                               : 'text-slate-600 hover:text-slate-900'
@@ -256,7 +288,73 @@ export const PageManager: React.FC<PageManagerProps> = ({
                         >
                           8 (2×4)
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => onUpdatePageConfig(idx, { gridPreset: 'grid3' })}
+                          className={`min-h-[32px] rounded-md px-1 text-[11px] font-semibold transition ${
+                            pagePreset === 'grid3'
+                              ? 'bg-white text-[#163A63] shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          3 Auto (1×3)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdatePageConfig(idx, {
+                              gridPreset: 'custom',
+                              customCols: cols,
+                              customRows: rows,
+                            })
+                          }
+                          className={`min-h-[32px] rounded-md px-1 text-[11px] font-semibold transition ${
+                            pagePreset === 'custom'
+                              ? 'bg-white text-[#163A63] shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Custom
+                        </button>
                       </div>
+                      {pagePreset === 'custom' && (
+                        <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                          <label className="flex items-center justify-between gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px]">
+                            <span className="text-slate-500">Kolom</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={pageCustomCols}
+                              onChange={(e) =>
+                                onUpdatePageConfig(idx, {
+                                  gridPreset: 'custom',
+                                  customCols: clampGridDimension(Number(e.target.value), 1),
+                                  customRows: pageCustomRows,
+                                })
+                              }
+                              className="w-11 text-right font-bold text-[#163A63] tabular-nums focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px]">
+                            <span className="text-slate-500">Baris</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={pageCustomRows}
+                              onChange={(e) =>
+                                onUpdatePageConfig(idx, {
+                                  gridPreset: 'custom',
+                                  customCols: pageCustomCols,
+                                  customRows: clampGridDimension(Number(e.target.value), 1),
+                                })
+                              }
+                              className="w-11 text-right font-bold text-[#163A63] tabular-nums focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                      )}
                     </div>
 
                     <div>

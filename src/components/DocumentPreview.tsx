@@ -250,15 +250,21 @@ const SinglePageSheet: React.FC<SinglePageSheetProps> = ({
           );
         })()}
 
-        {/* Dynamic CSS Grid (4x4 or 2x4) */}
+        {/* Dynamic CSS Grid (auto-fit or exact fixed print size p × q) */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`,
-            gridTemplateRows: `repeat(${layout.rows}, minmax(0, 1fr))`,
+            gridTemplateColumns: layout.isFixedPhotoSize
+              ? `repeat(${layout.cols}, ${layout.cellWidthMm}mm)`
+              : `repeat(${layout.cols}, minmax(0, 1fr))`,
+            gridTemplateRows: layout.isFixedPhotoSize
+              ? `repeat(${layout.rows}, ${layout.cellHeightMm}mm)`
+              : `repeat(${layout.rows}, minmax(0, 1fr))`,
             gap: `${layout.gapMm}mm`,
             width: `${layout.gridWidthMm}mm`,
             height: `${layout.gridHeightMm}mm`,
+            marginLeft: layout.gridOffsetXmm > 0 ? `${layout.gridOffsetXmm}mm` : undefined,
+            marginTop: layout.gridOffsetYmm > 0 ? `${layout.gridOffsetYmm}mm` : undefined,
             flexShrink: 0,
           }}
         >
@@ -304,6 +310,26 @@ const SinglePageSheet: React.FC<SinglePageSheetProps> = ({
 
             const cellAspect = layout.cellWidthMm / Math.max(1, layout.cellHeightMm);
             const imgStyle = computeCanvaFrameImgStyle(photo, cellAspect, effectiveFit);
+            const hasBorder = settings.borderEnabled && settings.borderThicknessMm > 0;
+            const isQuarterTurn = photo.rotation === 90 || photo.rotation === 270;
+            const rotW = isQuarterTurn ? photo.height : photo.width;
+            const rotH = isQuarterTurn ? photo.width : photo.height;
+            const imgAspect = rotW / Math.max(1, rotH);
+
+            // In 'fit' mode, compute the snug box matching the displayed photo so border wraps all 4 photo edges
+            let fitBoxW = 100;
+            let fitBoxH = 100;
+            if (effectiveFit === 'fit') {
+              if (imgAspect > cellAspect) {
+                fitBoxW = 100;
+                fitBoxH = (cellAspect / imgAspect) * 100;
+              } else {
+                fitBoxH = 100;
+                fitBoxW = (imgAspect / cellAspect) * 100;
+              }
+              fitBoxW = Math.min(100, fitBoxW * photo.zoom);
+              fitBoxH = Math.min(100, fitBoxH * photo.zoom);
+            }
 
             return (
               <div
@@ -315,7 +341,6 @@ const SinglePageSheet: React.FC<SinglePageSheetProps> = ({
                   width: '100%',
                   height: '100%',
                   backgroundColor: '#FFFFFF',
-                  border: borderCss,
                   overflow: 'hidden',
                   cursor: isPrint ? 'default' : 'pointer',
                   boxSizing: 'border-box',
@@ -329,6 +354,31 @@ const SinglePageSheet: React.FC<SinglePageSheetProps> = ({
                   alt={photo.name}
                   style={imgStyle as React.CSSProperties}
                 />
+                {hasBorder && (
+                  <div
+                    style={
+                      effectiveFit === 'fit'
+                        ? {
+                            position: 'absolute',
+                            width: `${fitBoxW}%`,
+                            height: `${fitBoxH}%`,
+                            border: borderCss,
+                            boxSizing: 'border-box',
+                            pointerEvents: 'none',
+                            zIndex: 2,
+                            transform: `translate(${photo.panX * 0.5}%, ${photo.panY * 0.5}%)`,
+                          }
+                        : {
+                            position: 'absolute',
+                            inset: 0,
+                            border: borderCss,
+                            boxSizing: 'border-box',
+                            pointerEvents: 'none',
+                            zIndex: 2,
+                          }
+                    }
+                  />
+                )}
               </div>
             );
           })}
@@ -428,7 +478,11 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
           <span className="px-2 text-xs font-semibold text-slate-700 tabular-nums">
             Hal. {currentPageIndex + 1} / {pages.length}
             <span className="hidden sm:inline text-slate-400 font-normal">
-              {' '}· {sampleLayout.cols}×{sampleLayout.rows} {sampleLayout.orientation === 'landscape' ? 'Landscape' : 'Portrait'}
+              {' '}· {sampleLayout.cols}×{sampleLayout.rows}
+              {sampleLayout.isFixedPhotoSize || sampleLayout.gridPreset === 'grid3'
+                ? ` · ${sampleLayout.photoSizeLabel}`
+                : ''}
+              {' '}· {sampleLayout.orientation === 'landscape' ? 'Landscape' : 'Portrait'}
             </span>
           </span>
           <button
@@ -516,6 +570,13 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
 
       <div ref={viewportRef} className="flex-1 overflow-auto bg-[#E5E7EB] p-4 sm:p-6">
         <div className="mx-auto flex min-h-full w-fit flex-col items-center justify-start gap-5">
+          {(sampleLayout.gridOverflowsWidth || sampleLayout.gridOverflowsHeight) && (
+            <div className="flex w-full max-w-xl items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 shadow-xs">
+              <span>
+                Ukuran foto <strong>{sampleLayout.photoSizeLabel}</strong> ({sampleLayout.cols}×{sampleLayout.rows}) melebihi area kertas saat ini. Kurangi jumlah foto, ganti orientasi/kertas, atau tekan <strong>Pas-kan Grid ke Kertas</strong> di pengaturan.
+              </span>
+            </div>
+          )}
           {totalUploadedPhotos === 0 && (
             <div className="flex w-full max-w-xl flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white px-4 py-3 shadow-xs">
               <div className="min-w-0 flex-1">
@@ -586,21 +647,26 @@ export const PrintPagesRoot: React.FC<{
   settings: DocumentSettings;
   pages: PageData[];
   photos: Record<string, PhotoItem>;
-}> = ({ settings, pages, photos }) => {
+  printPageIndices?: number[];
+}> = ({ settings, pages, photos, printPageIndices }) => {
+  const allowedSet = printPageIndices ? new Set(printPageIndices) : null;
   return (
     <div className="print-only-root">
-      {pages.map((page, idx) => (
-        <SinglePageSheet
-          key={page.id}
-          settings={settings}
-          page={page}
-          pageIndex={idx}
-          totalPages={pages.length}
-          photos={photos}
-          scale={1}
-          isPrint
-        />
-      ))}
+      {pages.map((page, idx) => {
+        if (allowedSet && !allowedSet.has(idx)) return null;
+        return (
+          <SinglePageSheet
+            key={page.id}
+            settings={settings}
+            page={page}
+            pageIndex={idx}
+            totalPages={pages.length}
+            photos={photos}
+            scale={1}
+            isPrint
+          />
+        );
+      })}
     </div>
   );
 };
